@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>minicloud</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <div id="app">
+      <aside>
+        <div class="brand">
+          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+            <path
+              fill="#225bea"
+              d="M1 19V9l8-5 5 3 5-3 8 5v10l-6 4V12l-4 2.5V21l-6 3V14.5L7 12v11Z"
+            /></svg
+          >minicloud
+        </div>
+        <nav aria-label="파일 탐색">
+          <button id="home" class="active">
+            <i data-icon="folder"></i>내 파일
+          </button>
+          <button id="recent"><i data-icon="clock"></i>최근 파일</button>
+          <div class="group">파일 유형</div>
+          <button data-kind="image"><i data-icon="image"></i>이미지</button>
+          <button data-kind="document"><i data-icon="file"></i>문서</button>
+          <button data-kind="video"><i data-icon="video"></i>동영상</button>
+          <button data-kind="audio"><i data-icon="audio"></i>오디오</button>
+        </nav>
+        <div class="storageNav">
+          <div id="storage" aria-label="저장 볼륨 공간">
+            <div class="capacity">
+              <span><strong id="used"></strong><span id="total"></span></span>
+              <span id="remaining">공간 확인 중</span>
+            </div>
+            <progress
+              id="usage"
+              aria-label="볼륨 사용률"
+              max="100"
+              value="0"
+            ></progress>
+          </div>
+          <button id="trash"><i data-icon="trash"></i>휴지통</button>
+        </div>
+        <div class="connection">
+          <i data-icon="drive"></i><span id="connection">연결 확인 중</span>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <label
+            ><i data-icon="search"></i
+            ><input
+              type="search"
+              id="search"
+              placeholder="파일 및 폴더 검색"
+              aria-label="파일명 검색"
+            /><kbd>/</kbd></label
+          >
+        </header>
+        <section>
+          <div class="bar">
+            <div id="crumbs" aria-label="현재 경로"></div>
+            <span id="count"></span>
+            <span id="selection" aria-live="polite"></span>
+            <div class="tools">
+              <button id="refresh" aria-label="새로고침" title="새로고침">
+                <i data-icon="refresh"></i>
+              </button>
+              <div class="toggle">
+                <button
+                  id="rows"
+                  aria-label="목록 보기"
+                  title="목록 보기"
+                  aria-pressed="true"
+                >
+                  <i data-icon="rows"></i>
+                </button>
+                <button
+                  id="tiles"
+                  aria-label="격자 보기"
+                  title="격자 보기"
+                  aria-pressed="false"
+                >
+                  <i data-icon="tiles"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div id="bulk">
+            <button id="restore" hidden disabled>
+              <i data-icon="restore"></i>복원
+            </button>
+            <button id="purge" class="danger" hidden disabled>
+              <i data-icon="trash"></i>완전 삭제
+            </button>
+            <button id="download" disabled>
+              <i data-icon="down"></i>다운로드
+            </button>
+            <button id="copy" disabled><i data-icon="copy"></i>복사</button>
+            <button id="delete" class="danger" disabled>
+              <i data-icon="trash"></i>삭제
+            </button>
+            <div class="actions">
+              <button id="new"><i data-icon="new"></i>새 폴더</button>
+              <button class="primary" id="upload">
+                <i data-icon="up"></i>업로드
+              </button>
+              <input type="file" multiple hidden id="picker" />
+            </div>
+          </div>
+          <output id="error"></output>
+          <div class="row heading">
+            <input
+              id="all"
+              type="checkbox"
+              aria-label="항목 전체 선택"
+              title="전체 선택"
+            /><label for="all">전체 선택</label
+            ><button data-sort="Name">이름</button
+            ><button data-sort="Size" class="size">크기</button
+            ><button data-sort="Modified" class="date">수정일</button>
+          </div>
+          <div id="list"></div>
+        </section>
+      </main>
+    </div>
+    <dialog id="folderDialog">
+      <form id="create">
+        <h2>새 폴더</h2>
+        <input
+          id="name"
+          required
+          placeholder="폴더 이름"
+          aria-label="폴더 이름"
+        />
+        <div class="actions">
+          <button type="button" id="cancel">취소</button
+          ><button class="primary">만들기</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="queue" hidden>
+      <div class="qhead">
+        <button id="fold" aria-expanded="true">
+          업로드 대기열 <span id="summary"></span>
+        </button>
+        <button id="clear">완료 지우기</button>
+      </div>
+      <div id="uploadNotice" hidden>
+        탭을 닫거나 새로고침하면 업로드가 중단됩니다.
+      </div>
+      <div id="jobs"></div>
+    </div>
+    <div id="shade" hidden></div>
+    <section id="details" aria-labelledby="drawerTitle" hidden>
+      <div class="drawerHead">
+        <h2 id="drawerTitle">파일 상세</h2>
+        <button id="getOne" aria-label="다운로드" title="다운로드">
+          <i data-icon="down"></i>
+        </button>
+        <button id="removeOne" class="danger" aria-label="삭제" title="삭제">
+          <i data-icon="trash"></i>
+        </button>
+        <button id="closeDetails" aria-label="상세 닫기" title="닫기 (Esc)">
+          <i data-icon="close"></i>
+        </button>
+      </div>
+      <div class="drawerBody">
+        <div id="media"></div>
+        <div id="textPreview" hidden>
+          <pre id="content"></pre>
+          <textarea
+            form="editForm"
+            hidden
+            id="editor"
+            aria-label="파일 내용"
+            spellcheck="false"
+          ></textarea>
+        </div>
+        <div id="fileTitle">
+          <h3 id="displayName"></h3>
+          <input
+            id="filename"
+            form="editForm"
+            aria-label="파일 이름"
+            required
+            autocomplete="off"
+            hidden
+          />
+          <button id="undoEdit" hidden>취소</button>
+          <button id="edit"><i data-icon="pencil"></i>수정</button>
+        </div>
+        <dl id="info"></dl>
+        <form id="editForm" hidden>
+          <div class="actions">
+            <button id="saveEdit" class="primary">저장</button>
+          </div>
+        </form>
+        <output></output>
+        <section class="annotations" aria-label="카테고리 및 메모">
+          <label for="tagInput">카테고리</label>
+          <ul id="tagList" aria-label="등록된 카테고리"></ul>
+          <input id="tagInput" placeholder="입력 후 쉼표 또는 Enter" autocomplete="off" disabled />
+          <label for="memo">메모</label>
+          <textarea id="memo" rows="7" maxlength="4000" placeholder="메모를 입력하세요" disabled></textarea>
+          <div class="annotationFooter">
+            <span id="annotationStatus" role="status"></span>
+            <button id="saveAnnotations" type="button" disabled>저장</button>
+          </div>
+        </section>
+      </div>
+    </section>
+    <dialog id="destination">
+      <div class="title">
+        <h2>복사할 위치</h2>
+        <button data-close aria-label="닫기">×</button>
+      </div>
+      <div id="targetPath"></div>
+      <div id="folders"></div>
+      <div class="moveOption">
+        <input type="checkbox" id="move" /><label for="move"
+          >복사 대신 이동</label
+        >
+      </div>
+      <output></output>
+      <div class="actions">
+        <button data-close>취소</button
+        ><button id="apply" class="primary">복사</button>
+      </div>
+    </dialog>
+    <dialog id="confirm">
+      <h2 id="confirmTitle"></h2>
+      <p id="warning"></p>
+      <div class="actions">
+        <button data-close autofocus>취소</button
+        ><button id="yes" class="danger"></button>
+      </div>
+    </dialog>
+  </body>
+</html>
