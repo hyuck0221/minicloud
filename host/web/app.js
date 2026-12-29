@@ -6,6 +6,10 @@ const paths = {
   copy: "M8 8h12v13H8ZM4 16H3V3h12v1",
   restore: "M3 4v6h6M3 10a9 9 0 1 1 2 8",
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
+  tag: "M3 4h8l10 10-7 7L3 10V4ZM7 8h.01",
+  warning: "M10.6 4.5a1.6 1.6 0 0 1 2.8 0l7.4 12.8a1.6 1.6 0 0 1-1.4 2.4H4.6a1.6 1.6 0 0 1-1.4-2.4l7.4-12.8ZM12 9v4m0 3v.1",
+  pin: "M15 3l6 6-4 1-4 5v3l-7-7h3l5-4 1-4ZM9 15l-6 6",
+  unlink: "M3 4h8l10 10-7 7L3 10V4ZM7 8h.01M11 12l5 5m0-5-5 5",
   image: "M3 3h18v18H3ZM3 17l5-5 4 4 4-5 5 6M15 7h.1",
   video: "M3 5h13v14H3ZM16 10l5-3v10l-5-3",
   audio:
@@ -35,9 +39,47 @@ let path = "",
   recent = false,
   version = 0;
 let kind = "",
+  activeTag = "",
   sort = "Name",
   direction = 1,
   items = [];
+const pinKey = "minicloud.categoryPins";
+function readCategoryPins() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(pinKey));
+    return new Set(Array.isArray(saved) ? saved.filter((tag) => typeof tag === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+let categoryPins = readCategoryPins();
+let categoryNames;
+function saveCategoryPins() {
+  try {
+    localStorage.setItem(pinKey, JSON.stringify([...categoryPins]));
+  } catch {
+    // Keep shortcuts available in the current tab if storage is disabled.
+  }
+}
+function showCategoryNav() {
+  $("categoryNav").classList.toggle("active", categoryCatalog());
+  const nav = $("pinnedCategories");
+  const tags = [...categoryPins].filter((tag) => categoryNames?.has(tag));
+  if (tags.length !== nav.children.length || tags.some((tag, i) => nav.children[i].title !== tag)) {
+    nav.replaceChildren(...tags.map((tag) => {
+      const button = node("button", "");
+      button.append(icon("tag"), node("span", tag));
+      button.title = tag;
+      button.onclick = () => go("", false, "categories", tag);
+      return button;
+    }));
+  }
+  for (const button of nav.children)
+    button.classList.toggle("active", kind === "categories" && activeTag === button.title);
+}
+function categoryCatalog() {
+  return kind === "categories" && !activeTag;
+}
 const categories = {
   image: /\.(png|webp|heic|avif|gif|jpe?g|bmp|tiff?|svg)$/i,
   document:
@@ -67,20 +109,27 @@ async function request(url, body) {
   }
   return res;
 }
-function go(p, r = false, k = "") {
+function go(p, r = false, k = "", tag = "") {
   if (!detail.hidden && !closeDetails()) return;
   clearTimeout(timer);
   timer = null;
   selected.clear();
   items = [];
-  syncSelection();
   $("list").replaceChildren();
   kind = k;
+  activeTag = tag;
+  syncSelection();
   const trash = kind === "trash";
+  const catalog = categoryCatalog();
+  $("app").classList.toggle("category-catalog", catalog);
+  $("renameCategory").hidden = $("deleteCategories").hidden = !catalog;
+  $("unlinkCategory").hidden = kind !== "categories" || !activeTag;
+  document.querySelector('.heading [data-sort="Name"]').textContent = categoryCatalog() ? "카테고리" : "이름";
   for (const id of ["download", "copy", "delete", "new", "upload"])
-    $(id).hidden = trash;
+    $(id).hidden = trash || catalog;
   for (const id of ["restore", "purge"]) $(id).hidden = !trash;
   $("trash").classList.toggle("active", trash);
+  showCategoryNav();
   const date = document.querySelector(".heading .date");
   date.dataset.sort = trash ? "Deleted" : "Modified";
   date.textContent = trash ? "삭제일" : "수정일";
@@ -92,6 +141,14 @@ function go(p, r = false, k = "") {
   refresh();
 }
 $("trash").onclick = () => go("", false, "trash");
+$("categoryNav").onclick = () => go("", false, "categories");
+window.addEventListener("storage", (e) => {
+  if (e.key !== pinKey) return;
+  categoryPins = readCategoryPins();
+  showCategoryNav();
+  if (categoryCatalog()) render();
+  else if (categoryPins.size) refresh(true);
+});
 $("home").onclick = () => go("");
 $("recent").onclick = () => go("", true);
 $("refresh").onclick = () => refresh();
@@ -140,19 +197,24 @@ function node(tag, value, cls = "") {
 function bread() {
   $("home").classList.toggle("active", !recent && !kind);
   $("recent").classList.toggle("active", recent);
-  let title = kind === "trash" ? "휴지통" : "";
+  let title = kind === "trash" ? "휴지통" : kind === "categories" ? "카테고리" : "";
   for (const b of document.querySelectorAll("[data-kind]")) {
     b.classList.toggle("active", kind === b.dataset.kind);
     if (kind === b.dataset.kind) title = b.textContent;
   }
   $("new").disabled = !!(recent || kind);
   $("upload").disabled = !!(recent || kind);
-  $("search").placeholder = kind
-    ? title + " 검색"
-    : recent
-      ? "최근 파일 검색"
-      : "파일 및 폴더 검색";
-  const parts = kind
+  $("search").placeholder = kind === "categories"
+    ? categoryCatalog() ? "카테고리 이름 검색" : "카테고리에서 파일명 검색"
+    : kind
+      ? title + " 검색"
+      : recent
+        ? "최근 파일 검색"
+        : "파일 및 폴더 검색";
+  $("search").setAttribute("aria-label", categoryCatalog() ? "카테고리 이름 검색" : "파일명 검색");
+  const parts = kind === "categories"
+    ? [title, activeTag || "전체"]
+    : kind
     ? [title]
     : recent
       ? ["최근 파일"]
@@ -164,7 +226,9 @@ function bread() {
     if (i === parts.length - 1) bar.append(node("span", name));
     else {
       const b = node("button", name);
-      b.onclick = () => go(parts.slice(1, i + 1).join("/"));
+      b.onclick = () => kind === "categories"
+        ? go("", false, "categories")
+        : go(parts.slice(1, i + 1).join("/"));
       bar.append(b);
     }
   });
@@ -184,13 +248,27 @@ function size(n) {
 function row(f, details) {
   const div = node("div", "", "row");
   const link = node("button", "", "item");
-  const name = node("span", f.Name);
+  const trashedCategoryFile = kind === "categories" && !!f.Deleted;
+  const name = node("span", trashedCategoryFile ? "" : f.Name);
+  if (trashedCategoryFile) {
+    name.append(node("s", f.Name));
+    div.classList.add("category-trashed");
+    link.disabled = true;
+  }
   if (details)
     name.append(
-      node("small", "내 파일 / " + f.Path.split("/").slice(0, -1).join(" / ")),
+      node("small", [trashedCategoryFile ? "휴지통 · 내 파일" : "내 파일", ...f.Path.split("/").slice(0, -1)].join(" / ")),
     );
   link.title = f.Deleted ? f.Path : f.Name;
   const type = category(f.Name);
+  if (f.EncryptionWarning) {
+    const warning = node("span", "", "encryption-warning");
+    warning.title = "이 파일은 호스트에 암호화되지 않은 상태로 저장되어 있습니다.";
+    warning.setAttribute("role", "img");
+    warning.setAttribute("aria-label", warning.title);
+    warning.append(icon("warning"));
+    link.append(warning);
+  }
   link.append(
     icon(f.Dir ? "folder" : !type || type === "document" ? "file" : type),
     name,
@@ -198,7 +276,7 @@ function row(f, details) {
   div.append(
     link,
     node("span", f.Dir ? "—" : size(f.Size), "size"),
-    node("span", dateLabel(f.Deleted ?? f.Modified), "date"),
+    node("span", dateLabel(kind === "trash" ? f.Deleted : f.Modified), "date"),
   );
   if (f.Deleted) {
     link.onclick = () => check.click();
@@ -252,6 +330,42 @@ function row(f, details) {
   };
   return div;
 }
+function categoryRow(item) {
+  const { Name, Count } = item;
+  const row = node("div", "", "row category-row");
+  const check = node("input", "");
+  check.type = "checkbox";
+  check.setAttribute("aria-label", Name + " 카테고리 선택");
+  check.checked = selected.has(Name);
+  row.classList.toggle("selected", check.checked);
+  check.onchange = () => {
+    if (check.checked) selected.set(Name, item);
+    else selected.delete(Name);
+    row.classList.toggle("selected", check.checked);
+    syncSelection();
+  };
+  const pin = node("button", "", "category-pin");
+  pin.append(icon("pin"));
+  const renderPin = () => {
+    const pinned = categoryPins.has(Name);
+    pin.setAttribute("aria-pressed", String(pinned));
+    pin.setAttribute("aria-label", Name + (pinned ? " 고정 해제" : " 고정"));
+    pin.title = pinned ? "내비게이션에서 고정 해제" : "내비게이션에 고정";
+  };
+  renderPin();
+  pin.onclick = () => {
+    if (categoryPins.has(Name)) categoryPins.delete(Name);
+    else categoryPins.add(Name);
+    saveCategoryPins();
+    renderPin();
+    showCategoryNav();
+  };
+  const open = node("button", "", "item");
+  open.append(icon("tag"), node("span", Name));
+  open.onclick = () => go("", false, "categories", Name);
+  row.append(check, pin, open, node("span", Count + "개 파일", "category-count"));
+  return row;
+}
 let dragged = [];
 function dateLabel(ms) {
   const d = new Date(ms);
@@ -288,13 +402,15 @@ function render() {
   if (!items.length) {
     const empty = node("div", "", "empty");
     empty.append(
-      icon(q ? "search" : kind === "document" ? "file" : kind || "folder"),
+      icon(q ? "search" : kind === "categories" ? "tag" : kind === "document" ? "file" : kind || "folder"),
       node(
         "strong",
         q
           ? "검색 결과가 없습니다"
           : kind === "trash"
             ? "휴지통이 비어 있습니다"
+            : categoryCatalog()
+              ? "등록된 카테고리가 없습니다"
             : recent || kind
               ? "표시할 파일이 없습니다"
               : "폴더가 비어 있습니다",
@@ -304,7 +420,8 @@ function render() {
       empty.append("여기에 파일을 놓거나 업로드 버튼을 누르세요.");
     $("list").append(empty);
   }
-  for (const f of items) $("list").append(row(f, q || recent || kind));
+  for (const f of items)
+    $("list").append(categoryCatalog() ? categoryRow(f) : row(f, q || recent || kind));
 }
 let storageVersion = 0;
 async function refreshStorage() {
@@ -340,25 +457,44 @@ async function refresh(live = false) {
     bread();
   }
   try {
-    let files = await (
+    const tagged = kind === "categories";
+    const catalog = categoryCatalog();
+    if (!tagged && categoryPins.size) {
+      request("categories?summary=1")
+        .then((response) => response.json())
+        .then(({ Categories }) => { if (v === version) updateCategoryNav(Categories); })
+        .catch(() => {});
+    }
+    const data = await (
       await request(
-        (kind === "trash" ? "trash?" : "files?") +
+        (tagged ? "categories?" : kind === "trash" ? "trash?" : "files?") +
           new URLSearchParams({
             path,
             q,
+            tag: activeTag,
+            summary: catalog ? "1" : "0",
             recursive: recent || kind ? "1" : "0",
           }),
       )
     ).json();
     if (v !== version) return;
+    if (tagged) {
+      updateCategoryNav(data.Categories);
+      if (activeTag && !categoryNames.has(activeTag) && detail.hidden)
+        return go("", false, "categories");
+    }
+    const files = tagged ? data.Files : data;
     $("connection").textContent = "호스트 연결됨";
     renderedQuery = q;
-    const next = recent
+    const next = catalog
+      ? data.Categories.filter(({ Name }) => Name.toLowerCase().includes(q.toLowerCase()))
+          .map((item) => ({ ...item, Dir: false, Path: item.Name, Version: String(item.Count) }))
+      : recent
       ? files
           .filter((f) => !f.Dir)
           .sort((a, b) => b.Modified - a.Modified)
           .slice(0, 50)
-      : kind && kind !== "trash"
+      : kind && kind !== "trash" && !tagged
         ? files.filter((f) => !f.Dir && category(f.Name) === kind)
         : files;
     if (
@@ -367,8 +503,8 @@ async function refresh(live = false) {
       $("list").childElementCount &&
       items.length === next.length
     ) {
-      const versions = new Map(items.map((f) => [f.Path, f.Version]));
-      if (next.every((f) => versions.get(f.Path) === f.Version)) return;
+      const previous = new Map(items.map((f) => [f.Path, f]));
+      if (next.every((f) => previous.get(f.Path)?.Version === f.Version && previous.get(f.Path)?.Deleted === f.Deleted)) return;
     }
     items = next;
     render();
@@ -383,6 +519,15 @@ async function refresh(live = false) {
       $("connection").textContent = "연결 확인 필요";
     }
   }
+}
+function updateCategoryNav(categories) {
+  categoryNames = new Set(categories.map(({ Name }) => Name));
+  const validPins = new Set([...categoryPins].filter((tag) => categoryNames.has(tag)));
+  if (validPins.size !== categoryPins.size) {
+    categoryPins = validPins;
+    saveCategoryPins();
+  }
+  showCategoryNav();
 }
 const dialog = document.querySelector("dialog");
 $("new").onclick = () => {
@@ -412,8 +557,12 @@ function syncSelection() {
   $("all").indeterminate = n > 0 && n < total;
   $("all").disabled = !total;
   $("selection").textContent = n ? n + "개 선택" : "";
-  for (const id of ["download", "copy", "delete", "restore", "purge"])
-    $(id).disabled = !n;
+  const hasTrashedFile = kind === "categories" && [...selected.values()].some((file) => file.Deleted);
+  for (const id of ["download", "copy", "delete"])
+    $(id).disabled = !n || hasTrashedFile;
+  for (const id of ["restore", "purge", "unlinkCategory"]) $(id).disabled = !n;
+  $("renameCategory").disabled = n !== 1 || categoryUpdatePending;
+  $("deleteCategories").disabled = !n || categoryUpdatePending;
 }
 $("all").onchange = () => {
   selected.clear();
@@ -476,6 +625,100 @@ function ask(title, warning, verb, fn) {
   };
   $("confirm").showModal();
 }
+let categoryUpdatePending = false;
+let categoryToRename;
+const renameCategoryDialog = $("renameCategoryDialog");
+$("renameCategory").onclick = () => {
+  if (!categoryCatalog() || selected.size !== 1 || categoryUpdatePending) return;
+  categoryToRename = selected.values().next().value.Name;
+  $("newCategoryName").value = categoryToRename;
+  $("categoryRenameError").textContent = "";
+  renameCategoryDialog.showModal();
+  $("newCategoryName").select();
+};
+$("renameCategoryForm").onsubmit = async (event) => {
+  event.preventDefault();
+  if (categoryUpdatePending) return;
+  const input = $("newCategoryName");
+  const error = $("categoryRenameError");
+  const name = input.value.trim();
+  if (!name || [...name].length > 40 || /[,，\p{Cc}]/u.test(name)) {
+    error.textContent = "쉼표 없이 카테고리 이름을 1~40자로 입력하세요.";
+    return;
+  }
+  const oldName = categoryToRename;
+  if (name === oldName) {
+    renameCategoryDialog.close();
+    return;
+  }
+  const pinsBeforeRename = [...categoryPins];
+  categoryUpdatePending = input.disabled = $("saveCategoryName").disabled = true;
+  syncSelection();
+  try {
+    await request("categories/manage", JSON.stringify({ tags: [oldName], name }));
+    if (pinsBeforeRename.includes(oldName)) {
+      categoryPins = new Set(pinsBeforeRename
+        .filter((tag) => tag === oldName || categoryPins.has(tag))
+        .map((tag) => tag === oldName ? name : tag)
+        .concat([...categoryPins].filter((tag) => tag !== oldName)));
+      saveCategoryPins();
+    }
+    renameCategoryDialog.close();
+    selected.clear();
+    await refresh();
+  } catch (e) {
+    error.textContent = e.message;
+    if (!renameCategoryDialog.open) fail(e);
+  } finally {
+    categoryUpdatePending = input.disabled = $("saveCategoryName").disabled = false;
+    syncSelection();
+  }
+};
+$("deleteCategories").onclick = () => {
+  const tags = [...selected.values()].map(({ Name }) => Name);
+  if (!categoryCatalog() || !tags.length || categoryUpdatePending) return;
+  ask(
+    "선택한 카테고리를 삭제할까요?",
+    `카테고리 ${tags.length}개를 모든 관련 파일에서 해제합니다. 파일과 메모는 유지됩니다.`,
+    "카테고리 삭제",
+    async () => {
+      categoryUpdatePending = true;
+      syncSelection();
+      try {
+        await request("categories/manage", JSON.stringify({ tags }));
+        if (categoryCatalog()) selected.clear();
+        await refresh();
+      } catch (e) {
+        await refresh();
+        fail(e);
+      } finally {
+        categoryUpdatePending = false;
+        syncSelection();
+      }
+    },
+  );
+};
+$("unlinkCategory").onclick = () => {
+  const tag = activeTag;
+  const files = [...selected.values()].map(({ Path, Version }) => ({ Path, Version }));
+  if (!tag || !files.length || (!detail.hidden && !closeDetails())) return;
+  ask(
+    "카테고리를 해제할까요?",
+    `선택한 ${files.length}개 파일에서 ‘${tag}’ 카테고리만 해제합니다.`,
+    "카테고리 해제",
+    async () => {
+      $("unlinkCategory").disabled = true;
+      try {
+        await request("categories/unlink", JSON.stringify({ tag, files }));
+        if (kind === "categories" && activeTag === tag) selected.clear();
+        await refresh();
+      } catch (e) {
+        await refresh();
+        fail(e);
+      }
+    },
+  );
+};
 function removeFiles(files) {
   files = selectedRoots(files);
   ask(
@@ -590,37 +833,50 @@ const detail = $("details"),
   editForm = $("editForm");
 const tagInput = $("tagInput"),
   memo = $("memo"),
-  annotationStatus = $("annotationStatus"),
-  saveAnnotations = $("saveAnnotations");
-let annotation;
-function annotationsDirty(state = annotation) {
+  annotationStatus = $("annotationStatus");
+let annotation, tagInputTimer;
+function annotationsDirty() {
   return (
-    state?.saved &&
-    (memo.value !== state.saved.memo || state.tags !== state.saved.tags)
+    annotation?.saved &&
+    (memo.value !== annotation.saved.memo ||
+      annotation.tags.length !== annotation.saved.tags.length ||
+      annotation.tags.some((tag, i) => tag !== annotation.saved.tags[i]))
   );
 }
-function renderTags() {
-  $("tagList").replaceChildren(...annotation.tags.map((tag) => {
-    const chip = node("li", "");
-    const remove = node("button", "×");
-    remove.type = "button";
-    remove.setAttribute("aria-label", `${tag} 카테고리 삭제`);
-    remove.onclick = () => {
-      annotation.tags = annotation.tags.filter((value) => value !== tag);
-      renderTags();
-      tagInput.focus();
-      persistAnnotations(annotation);
-    };
-    chip.append(node("span", tag), remove);
-    return chip;
-  }));
+function renderAnnotations() {
+  const editing = !editForm.hidden && !!annotation?.saved;
+  const tags = (editing ? annotation.tags : annotation?.saved?.tags) ?? [];
+  const text = annotation?.saved?.memo ?? "";
+  $("categoryField").hidden = !editing && !tags.length;
+  $("memoField").hidden = !editing && !text;
+  tagInput.hidden = memo.hidden = !editing;
+  $("memoDisplay").hidden = editing;
+  $("memoDisplay").textContent = text;
+  $("tagList").replaceChildren(
+    ...tags.map((tag) => {
+      const chip = node("li", "");
+      chip.append(node("span", tag));
+      if (editing) {
+        const remove = node("button", "×");
+        remove.type = "button";
+        remove.setAttribute("aria-label", `${tag} 카테고리 삭제`);
+        remove.onclick = () => {
+          annotation.tags = annotation.tags.filter((value) => value !== tag);
+          annotationStatus.textContent = "";
+          renderAnnotations();
+          tagInput.focus();
+        };
+        chip.append(remove);
+      }
+      return chip;
+    }),
+  );
 }
 async function openAnnotations(file) {
   const url = "annotations?" + new URLSearchParams({ path: file.Path, v: file.Version });
   const state = (annotation = { url });
   tagInput.value = memo.value = "";
-  tagInput.disabled = memo.disabled = saveAnnotations.disabled = true;
-  $("tagList").replaceChildren();
+  renderAnnotations();
   annotationStatus.textContent = "불러오는 중…";
   try {
     const saved = await (await request(url)).json();
@@ -628,42 +884,17 @@ async function openAnnotations(file) {
     memo.value = saved.memo;
     state.saved = { ...saved, memo: memo.value };
     state.tags = saved.tags;
-    renderTags();
-    tagInput.disabled = memo.disabled = false;
+    renderAnnotations();
     annotationStatus.textContent = "";
   } catch (e) {
     if (annotation === state) annotationStatus.textContent = e.message;
   }
 }
-function persistAnnotations(state) {
-  clearTimeout(state.timer);
-  state.pending ??= writeAnnotations(state).finally(() => {
-    state.pending = null;
-  });
-  return state.pending;
-}
-async function writeAnnotations(state) {
-  while (annotation === state && annotationsDirty(state)) {
-    const next = { memo: memo.value, tags: state.tags, revision: state.saved.revision };
-    annotationStatus.textContent = "저장 중…";
-    saveAnnotations.disabled = true;
-    try {
-      const response = await request(state.url, JSON.stringify(next));
-      const { revision } = await response.json();
-      state.saved = { ...next, revision };
-    } catch (e) {
-      if (annotation === state) {
-        annotationStatus.textContent = e.message;
-        saveAnnotations.disabled = false;
-      }
-      return false;
-    }
-  }
-  if (annotation === state) {
-    annotationStatus.textContent = "저장됨";
-    saveAnnotations.disabled = true;
-  }
-  return true;
+async function saveAnnotations() {
+  const state = annotation;
+  const next = { memo: memo.value, tags: state.tags, revision: state.saved.revision };
+  const saved = await (await request(state.url, JSON.stringify(next))).json();
+  state.saved = { ...saved, memo: next.memo };
 }
 function addTags(values) {
   const entered = values.map((tag) => tag.trim()).filter(Boolean);
@@ -677,36 +908,38 @@ function addTags(values) {
   }
   if (tags.length !== annotation.tags.length) {
     annotation.tags = tags;
-    renderTags();
-    persistAnnotations(annotation);
+    renderAnnotations();
   }
+  annotationStatus.textContent = "";
   return true;
 }
-function splitTags() {
+function splitTags(finalize = false) {
   const parts = tagInput.value.split(/[,，]/);
-  const rest = parts.pop();
-  if (parts.length && addTags(parts)) tagInput.value = rest;
+  const rest = finalize ? "" : parts.pop();
+  if (!parts.length) return true;
+  if (!addTags(parts)) return false;
+  tagInput.value = rest;
+  return true;
 }
+function settleTagInput() {
+  clearTimeout(tagInputTimer);
+  tagInputTimer = setTimeout(() => {
+    if (!tagInput.hidden && !saving) splitTags();
+  }, 0);
+}
+// The comma can arrive as composing input or after compositionend.
 tagInput.oninput = (e) => {
-  if (!e.isComposing) splitTags();
+  if (e.isComposing) settleTagInput();
+  else splitTags();
 };
-tagInput.oncompositionend = splitTags;
+tagInput.oncompositionend = settleTagInput;
 tagInput.onkeydown = (e) => {
   if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
   e.preventDefault();
-  if (addTags(tagInput.value.split(/[,，]/))) tagInput.value = "";
+  splitTags(true);
 };
-memo.oninput = () => {
-  const state = annotation;
-  clearTimeout(state.timer);
-  saveAnnotations.disabled = !annotationsDirty(state);
-  annotationStatus.textContent = saveAnnotations.disabled ? "" : "저장 대기 중…";
-  if (!saveAnnotations.disabled)
-    state.timer = setTimeout(() => persistAnnotations(state), 600);
-};
-saveAnnotations.onclick = () => persistAnnotations(annotation);
 window.addEventListener("beforeunload", (e) => {
-  if (!annotationsDirty()) return;
+  if (!dirty()) return;
   e.preventDefault();
   e.returnValue = true;
 });
@@ -715,22 +948,34 @@ let current,
   originalText,
   loadingEdit = false,
   saving = false;
+const encryptionToggle = $("fileEncryptionToggle");
+function renderEncryption() {
+  const encrypted = current?.Encrypted;
+  encryptionToggle.disabled = typeof encrypted !== "boolean" || saving || !editForm.hidden;
+  encryptionToggle.setAttribute("aria-checked", String(encrypted === true));
+}
 function dirty() {
   return (
     !editForm.hidden &&
     ($("filename").value !== current.Name ||
-      (!$("editor").hidden && $("editor").value !== originalText))
+      (!$("editor").hidden && $("editor").value !== originalText) ||
+      annotationsDirty() ||
+      tagInput.value.trim() !== "")
   );
 }
 function resetEdit() {
   editForm.hidden = true;
   $("edit").hidden = false;
-  $("undoEdit").hidden = true;
   $("displayName").hidden = false;
   $("filename").hidden = true;
   $("content").hidden = false;
   $("editor").hidden = true;
   $("editor").value = "";
+  clearTimeout(tagInputTimer);
+  tagInput.value = "";
+  if (annotation?.saved) annotationStatus.textContent = "";
+  renderAnnotations();
+  renderEncryption();
   detail.querySelector("output").textContent = "";
 }
 async function previewText(f) {
@@ -765,15 +1010,14 @@ function setDrawerAccess() {
 }
 compact.addEventListener("change", setDrawerAccess);
 function clearDetailContent(force = false) {
-  if ((saving || annotation?.pending) && !force) return false;
+  if (saving && !force) return false;
   if (
     !force &&
-    (dirty() || annotationsDirty()) &&
+    dirty() &&
     !window.confirm("저장하지 않은 수정 내용을 버릴까요?")
   )
     return false;
   resetEdit();
-  clearTimeout(annotation?.timer);
   annotation = null;
   loadingEdit = false;
   originalText = undefined;
@@ -793,12 +1037,7 @@ function closeDetails(force = false) {
   if (opener?.isConnected) opener.focus({ preventScroll: true });
   return true;
 }
-async function dismissDetails() {
-  const state = annotation;
-  if (annotationsDirty(state)) await persistAnnotations(state);
-  if (annotation === state) closeDetails();
-}
-$("closeDetails").onclick = $("shade").onclick = dismissDetails;
+$("closeDetails").onclick = $("shade").onclick = () => closeDetails();
 document.addEventListener("keydown", (e) => {
   if (
     e.key === "Escape" &&
@@ -806,7 +1045,7 @@ document.addEventListener("keydown", (e) => {
     !document.querySelector("dialog[open]")
   ) {
     e.preventDefault();
-    dismissDetails();
+    closeDetails();
   }
 });
 function showDetails(f, link) {
@@ -814,10 +1053,10 @@ function showDetails(f, link) {
   if (!clearDetailContent()) return;
   opener = link;
   current = f;
+  renderEncryption();
   openAnnotations(f);
   link.closest(".row").classList.add("inspected");
   $("displayName").textContent = f.Name;
-  $("info").replaceChildren();
   $("media").hidden = false;
   $("textPreview").hidden = true;
   if (/\.(txt|md|csv|json|log)$/i.test(f.Name) && f.Size <= 1048576)
@@ -839,13 +1078,10 @@ function showDetails(f, link) {
   const extension =
     dot > 0 && dot < f.Name.length - 1 ? f.Name.slice(dot) : "없음";
   const parent = f.Path.split("/").slice(0, -1);
-  for (const [k, v] of [
-    ["확장자", extension],
-    ["저장 크기", size(f.Size)],
-    ["수정일", dateLabel(f.Modified)],
-    ["저장 위치", ["내 파일", ...parent].join(" / ")],
-  ])
-    $("info").append(node("dt", k), node("dd", v));
+  $("fileExtension").textContent = extension;
+  $("fileSize").textContent = size(f.Size);
+  $("fileModified").textContent = dateLabel(f.Modified);
+  $("fileLocation").textContent = ["내 파일", ...parent].join(" / ");
   detail.querySelector(".drawerBody").scrollTop = 0;
   if (!opening) return;
   document.body.classList.add("inspecting");
@@ -856,6 +1092,41 @@ function showDetails(f, link) {
 }
 $("getOne").onclick = () => download([current]);
 $("removeOne").onclick = () => removeFiles([current]);
+encryptionToggle.onclick = () => {
+  const file = current;
+  if (!file || encryptionToggle.disabled) return;
+  const encrypted = !file.Encrypted;
+  const change = async () => {
+    if (current !== file || saving || !editForm.hidden) return;
+    saving = true;
+    $("edit").disabled = $("removeOne").disabled = true;
+    renderEncryption();
+    let updated;
+    try {
+      const body = JSON.stringify({ Path: file.Path, Version: file.Version, Encrypted: encrypted });
+      updated = await (await request("encryption", body)).json();
+    } catch (e) {
+      dialogError(e);
+    } finally {
+      saving = false;
+      $("edit").disabled = !!loadingEdit;
+      $("removeOne").disabled = false;
+      renderEncryption();
+    }
+    if (updated && current === file) {
+      showDetails(updated, opener);
+      encryptionToggle.focus({ preventScroll: true });
+      await refresh();
+    }
+  };
+  if (encrypted) change();
+  else ask(
+    "호스트 암호화를 해제할까요?",
+    "해제하면 이 파일이 원본 형식으로 저장되어 Mac의 저장 폴더에서 직접 열 수 있습니다.",
+    "암호화 해제",
+    change,
+  );
+};
 $("undoEdit").onclick = () => {
   resetEdit();
   $("edit").focus();
@@ -863,7 +1134,6 @@ $("undoEdit").onclick = () => {
 $("edit").onclick = () => {
   const f = current;
   $("edit").hidden = true;
-  $("undoEdit").hidden = false;
   $("displayName").hidden = true;
   $("filename").hidden = false;
   $("filename").value = f.Name;
@@ -874,6 +1144,12 @@ $("edit").onclick = () => {
     $("editor").scrollTop = $("content").scrollTop;
   }
   editForm.hidden = false;
+  renderEncryption();
+  if (annotation?.saved) {
+    annotation.tags = annotation.saved.tags;
+    memo.value = annotation.saved.memo;
+  }
+  renderAnnotations();
   $("filename").focus({ preventScroll: true });
   $("filename").setSelectionRange(
     0,
@@ -883,8 +1159,13 @@ $("edit").onclick = () => {
 editForm.onsubmit = (e) => {
   e.preventDefault();
   if (saving || loadingEdit) return;
+  if (!tagInput.hidden && !splitTags(true)) {
+    tagInput.focus();
+    return;
+  }
   if (!dirty()) {
     resetEdit();
+    $("edit").focus();
     return;
   }
   const file = current,
@@ -895,9 +1176,15 @@ editForm.onsubmit = (e) => {
       : undefined;
   async function save() {
     saving = true;
+    detail.querySelector(".annotations").inert = true;
     for (const el of editForm.elements) el.disabled = true;
     try {
-      if (annotationsDirty() && !(await persistAnnotations(annotation))) return;
+      if (annotationsDirty()) await saveAnnotations();
+      if (text === undefined && name === file.Name) {
+        resetEdit();
+        $("edit").focus();
+        return;
+      }
       await request(
         "change",
         JSON.stringify({
@@ -913,6 +1200,7 @@ editForm.onsubmit = (e) => {
       dialogError(e);
     } finally {
       saving = false;
+      detail.querySelector(".annotations").inert = false;
       for (const el of editForm.elements) el.disabled = false;
     }
   }

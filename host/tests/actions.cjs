@@ -171,16 +171,53 @@ async function test() {
           ),
         );
     const before = await layout();
+    assert(!(await a.locator("#tagInput").isVisible()));
+    assert(!(await a.locator("#memo").isVisible()));
     await click("#edit");
     assert.deepEqual(await layout(), before);
+    const tagInput = a.locator("#tagInput");
+    await tagInput.focus();
+    const keyboard = await a.context().newCDPSession(a);
+    await keyboard.send("Input.imeSetComposition", {
+      text: "가", selectionStart: 1, selectionEnd: 1,
+    });
+    await keyboard.send("Input.insertText", { text: "가," });
+    await a.getByRole("button", { name: "가 카테고리 삭제" }).waitFor();
+    await keyboard.send("Input.imeSetComposition", {
+      text: "나,", selectionStart: 2, selectionEnd: 2,
+    });
+    await a.getByRole("button", { name: "나 카테고리 삭제" }).waitFor();
+    assert.equal(await tagInput.inputValue(), "");
+    await keyboard.detach();
+    const [field, title, memoField, tagList] = await a.locator("#details").evaluate((drawer) =>
+      ["#tagInput", "#fileTitle", "#memo", "#tagList"].map((selector) =>
+        drawer.querySelector(selector).getBoundingClientRect().toJSON(),
+      ),
+    );
+    assert(tagList.y > field.y);
+    assert.equal(field.x, title.x);
+    assert.equal(field.width, title.width);
+    assert.equal(memoField.x, title.x);
+    assert.equal(memoField.width, title.width);
+    await a.fill("#memo", "업무 메모\n두 번째 줄");
+    await click("#saveEdit");
+    await a.locator("#memoDisplay").waitFor();
+    assert.equal(await a.locator("#memoDisplay").textContent(), "업무 메모\n두 번째 줄");
+    assert(!(await tagInput.isVisible()));
+    assert(!(await a.getByRole("button", { name: "가 카테고리 삭제" }).isVisible()));
+    await click("#edit");
     await a.fill("#filename", "discard.txt");
+    await a.fill("#memo", "저장하지 않을 메모");
     await click("#undoEdit");
     assert.equal(await a.locator("#displayName").textContent(), "first.txt");
+    assert.equal(await a.locator("#memoDisplay").textContent(), "업무 메모\n두 번째 줄");
     await click("#edit");
     await a.fill("#filename", "renamed.txt");
     await click("#saveEdit");
     await wait("renamed.txt", b);
     await item("renamed.txt").click();
+    await a.locator("#memoDisplay").waitFor();
+    assert.equal(await a.locator("#memoDisplay").textContent(), "업무 메모\n두 번째 줄");
     await click("#edit");
     await a.fill("#editor", "edited");
     await click("#saveEdit");

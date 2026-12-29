@@ -43,6 +43,7 @@ func TestFiles(t *testing.T) {
 			defer root.Close()
 			s := Store{Root: root, trash: new(trashStore)}
 			if encrypted {
+				s.defaultEncrypted = true
 				s.key, e = age.GenerateX25519Identity()
 				if e != nil {
 					t.Fatal(e)

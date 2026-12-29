@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -40,11 +41,19 @@ func (a annotations) valid() bool {
 }
 
 func annotationBytes(f *os.File) ([]byte, error) {
-	buf := make([]byte, annotationLimit)
-	n, err := unix.Fgetxattr(int(f.Fd()), annotationAttr, buf)
+	fd := int(f.Fd())
+	size, err := unix.Fgetxattr(fd, annotationAttr, nil)
 	if errors.Is(err, unix.ENOATTR) || errors.Is(err, unix.ENOTSUP) {
 		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+	if size == 0 || size > annotationLimit {
+		return nil, errors.New("카테고리와 메모의 저장 크기가 올바르지 않습니다.")
+	}
+	buf := make([]byte, size)
+	n, err := unix.Fgetxattr(fd, annotationAttr, buf)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +88,10 @@ func (s Store) readAnnotations(f *os.File) (annotations, error) {
 		return a, err
 	}
 	var src io.Reader = bytes.NewReader(data)
-	if s.key != nil {
+	if bytes.HasPrefix(data, []byte(ageHeader)) {
+		if s.key == nil {
+			return a, keyError
+		}
 		src, err = age.Decrypt(src, s.key)
 		if err != nil {
 			return a, err
@@ -111,6 +123,31 @@ func (s Store) saveAnnotations(f *os.File, a annotations) error {
 		return err
 	}
 	return setAnnotationBytes(f, data.Bytes())
+}
+
+func (s Store) changeFileTags(file ref, change func(annotations) annotations) (*annotations, error) {
+	if !s.matches(file.Path, file.Version) {
+		return nil, stale
+	}
+	f, err := s.Open(file.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	i, err := f.Stat()
+	if err != nil || !regular(i) || revision(i) != file.Version {
+		return nil, stale
+	}
+	a, err := s.readAnnotations(f)
+	if err != nil {
+		return nil, err
+	}
+	next := change(a)
+	if slices.Equal(a.Tags, next.Tags) && a.Revision == next.Revision {
+		return nil, nil
+	}
+	a.Memo = "" // Only the previous tags and revision are needed for rollback.
+	return &a, s.saveAnnotations(f, next)
 }
 
 func (s Store) annotations(w http.ResponseWriter, r *http.Request, u *updates) {
@@ -153,6 +190,11 @@ func (s Store) annotations(w http.ResponseWriter, r *http.Request, u *updates) {
 		if err := s.saveAnnotations(f, next); err != nil {
 			http.Error(w, "카테고리와 메모를 저장할 수 없습니다. 저장 위치의 권한과 확장 속성 지원을 확인하세요.", http.StatusInternalServerError)
 			return
+		}
+		if !slices.Equal(a.Tags, next.Tags) {
+			// A failed derived-index write is retried on its next read.
+			u.updateCategories(s, p)
+			u.signal()
 		}
 		a = next
 	}

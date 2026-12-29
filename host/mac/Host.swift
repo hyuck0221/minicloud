@@ -385,7 +385,7 @@ struct Home: View {
         Text(
           host.configured
             ? "이 Mac에서 로그인 없이 파일을 읽고 쓸 수 있습니다."
-            : "빈 폴더 또는 기존 minicloud 저장소를 선택하세요. 로그인 없이 파일에 접근할 수 있습니다.\n암호화하면 파일 본문만 보호됩니다. Keychain 키를 잃으면 복구할 수 없습니다."
+            : "빈 폴더 또는 기존 minicloud 저장소를 선택하세요. 로그인 없이 파일에 접근할 수 있습니다.\n암호화 설정은 새 업로드에 적용됩니다. 개별 파일은 웹 상세에서 바꿀 수 있습니다."
         ).foregroundStyle(.secondary)
       }
       Spacer(minLength: 0)

@@ -44,9 +44,10 @@ type Setup struct {
 }
 type Store struct {
 	*os.Root
-	key   *age.X25519Identity
-	lock  *os.File
-	trash *trashStore
+	key              *age.X25519Identity
+	defaultEncrypted bool
+	lock             *os.File
+	trash            *trashStore
 }
 
 func save(r *os.Root, name string, v any) error {
@@ -65,16 +66,37 @@ func save(r *os.Root, name string, v any) error {
 var keyError = errors.New("Keychain 키가 없거나 일치하지 않습니다. 로그인 키체인과 접근 권한을 확인하세요.")
 var storageError = errors.New("저장 위치에 접근하거나 쓸 수 없습니다. 디스크 연결과 폴더 권한을 확인하세요.")
 
-func loadKey(m Metadata) (*age.X25519Identity, error) {
+func storageIdentity(m Metadata) (*age.X25519Identity, error) {
 	data, e := kc.GetGenericPassword(service, m.ID, "", "")
 	if e != nil {
 		return nil, keyError
 	}
+	if data == nil && m.Fingerprint == "" {
+		k, err := age.GenerateX25519Identity()
+		if err != nil {
+			return nil, keyError
+		}
+		item := kc.NewGenericPassword(service, m.ID, "minicloud", []byte(k.String()), "")
+		item.SetSynchronizable(kc.SynchronizableNo)
+		item.SetAccessible(kc.AccessibleWhenUnlockedThisDeviceOnly)
+		if kc.AddItem(item) != nil {
+			return nil, keyError
+		}
+		return k, nil
+	}
 	k, e := age.ParseX25519Identity(string(data))
-	if e != nil || fingerprint(k) != m.Fingerprint {
+	if e != nil || (m.Fingerprint != "" && fingerprint(k) != m.Fingerprint) {
 		return nil, keyError
 	}
 	return k, nil
+}
+func replaceJSON(r *os.Root, name string, value any) error {
+	tmp := ".replace-" + rand.Text()
+	defer r.Remove(tmp)
+	if err := save(r, tmp, value); err != nil {
+		return err
+	}
+	return r.Rename(tmp, name)
 }
 func fingerprint(k *age.X25519Identity) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(k.Recipient().String())))
@@ -165,7 +187,8 @@ func openStore(c Config, fresh bool) (Config, Store, error) {
 			empty = false
 		}
 	}
-	if fresh && empty {
+	creating := fresh && empty
+	if creating {
 		c.Metadata = Metadata{ID: rand.Text(), Encrypted: c.Encrypted}
 		if r.Mkdir("files", 0700) != nil {
 			return c, Store{}, storageError
@@ -176,23 +199,13 @@ func openStore(c Config, fresh bool) (Config, Store, error) {
 				r.Remove("files")
 			}
 		}()
-		if c.Encrypted {
-			k, err := age.GenerateX25519Identity()
-			if err != nil {
-				return c, Store{}, keyError
-			}
-			item := kc.NewGenericPassword(service, c.ID, "minicloud", []byte(k.String()), "")
-			item.SetSynchronizable(kc.SynchronizableNo)
-			item.SetAccessible(kc.AccessibleWhenUnlockedThisDeviceOnly)
-			if kc.AddItem(item) != nil {
-				return c, Store{}, keyError
-			}
-			c.Fingerprint = fingerprint(k)
+		k, err := storageIdentity(c.Metadata)
+		if err != nil {
+			return c, Store{}, err
 		}
+		c.Fingerprint = fingerprint(k)
 		if save(r, marker, c.Metadata) != nil {
-			if c.Encrypted {
-				kc.DeleteGenericPasswordItem(service, c.ID)
-			}
+			kc.DeleteGenericPasswordItem(service, c.ID)
 			return c, Store{}, storageError
 		}
 		initialized = true
@@ -203,17 +216,15 @@ func openStore(c Config, fresh bool) (Config, Store, error) {
 			return c, Store{}, errors.New("빈 폴더 또는 minicloud가 초기화한 폴더를 선택하세요.")
 		}
 		b, err := r.ReadFile(marker)
-		if err != nil || json.Unmarshal(b, &m) != nil || len(m.ID) < 26 || m.Encrypted != (m.Fingerprint != "") || (!fresh && c.Metadata != m) || (fresh && c.Encrypted != m.Encrypted) {
+		if err != nil || json.Unmarshal(b, &m) != nil || len(m.ID) < 26 || (m.Encrypted && m.Fingerprint == "") || c.Encrypted != m.Encrypted ||
+			(!fresh && (c.ID != m.ID || (c.Fingerprint != m.Fingerprint && (c.Encrypted || c.Fingerprint != "")))) {
 			return c, Store{}, errors.New("저장소 정보 또는 암호화 모드가 일치하지 않습니다. 기존 설정을 확인하세요.")
 		}
 		c.Metadata = m
 	}
-	var k *age.X25519Identity
-	if c.Encrypted {
-		k, e = loadKey(c.Metadata)
-		if e != nil {
-			return c, Store{}, e
-		}
+	k, e := storageIdentity(c.Metadata)
+	if e != nil {
+		return c, Store{}, e
 	}
 	fi, e := r.Lstat("files")
 	if e != nil || !fi.IsDir() {
@@ -228,10 +239,17 @@ func openStore(c Config, fresh bool) (Config, Store, error) {
 		data.Close()
 		return c, Store{}, storageError
 	}
-	store := Store{data, k, lock, new(trashStore)}
+	store := Store{Root: data, key: k, defaultEncrypted: c.Encrypted, lock: lock, trash: new(trashStore)}
 	if store.loadTrash() != nil {
 		data.Close()
 		return c, Store{}, errors.New("휴지통 인덱스를 읽을 수 없습니다. 저장소와 백업을 확인하세요.")
+	}
+	if c.Fingerprint == "" {
+		c.Fingerprint = fingerprint(k)
+		if replaceJSON(r, marker, c.Metadata) != nil {
+			data.Close()
+			return c, Store{}, storageError
+		}
 	}
 	keepLock = true
 	return c, store, nil
@@ -255,18 +273,15 @@ func activate(dir *os.Root, c Config, fresh, apply bool) (running, error) {
 	if e != nil {
 		return running{}, fmt.Errorf("%d 포트를 열 수 없습니다. 포트를 변경하거나 사용 중인 앱을 종료하세요.", c.Port)
 	}
+	previousFingerprint := c.Fingerprint
 	c, store, e := openStore(c, fresh)
 	if e != nil {
 		l.Close()
 		return running{}, e
 	}
 	a := running{Config: c, store: store, listener: l}
-	if apply {
-		tmp := ".config-" + rand.Text()
-		defer dir.Remove(tmp)
-		if e = save(dir, tmp, c); e == nil {
-			e = dir.Rename(tmp, "config.json")
-		}
+	if apply || (!fresh && previousFingerprint != c.Fingerprint) {
+		e = replaceJSON(dir, "config.json", c)
 	} else if fresh {
 		e = save(dir, "config.json", c)
 	}

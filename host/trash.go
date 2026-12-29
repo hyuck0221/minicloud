@@ -162,13 +162,15 @@ func (s Store) markDeleted(items []selection) error {
 	now := time.Now().UnixMilli()
 	for _, f := range items {
 		i := f.info
-		m[inode(i)] = deletedItem{Entry{path.Base(f.Path), f.Path, rand.Text(), i.IsDir(), i.Size(), i.ModTime().UnixMilli()}, now}
+		entry := s.entry(f.Path, i)
+		entry.Name, entry.Version = path.Base(f.Path), rand.Text()
+		m[inode(i)] = deletedItem{entry, now}
 		changed[inode(i)] = m[inode(i)]
 	}
 	return s.commitFlags(m, changed, true)
 }
 
-func (s Store) trashAction(op operation) error {
+func (s Store) trashAction(op operation, u *updates) error {
 	m := maps.Clone(s.index())
 	raw := s
 	raw.trash = nil // still validate every path component, including symlinks
@@ -231,7 +233,14 @@ func (s Store) trashAction(op operation) error {
 		}
 		return nil
 	}
+	var changedPaths []string
+	defer func() {
+		if len(changedPaths) != 0 {
+			u.updateCategories(s, changedPaths...)
+		}
+	}()
 	for _, entries := range removals {
+		changedPaths = append(changedPaths, entries[0])
 		if s.removeTree(entries) != nil {
 			return errors.New("완전 삭제 중 오류가 발생했습니다. 저장소 권한을 확인하세요.")
 		}

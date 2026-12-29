@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -120,5 +121,42 @@ func TestLegacyPort(t *testing.T) {
 	c, fresh, e := readConfig(dir, Setup{})
 	if fresh || e != nil || c.Port != defaultPort {
 		t.Fatal("legacy default")
+	}
+}
+
+func TestLegacyPlainStoreGetsKey(t *testing.T) {
+	profile, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer profile.Close()
+	store, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	listener, port := reservePort(t)
+	listener.Close()
+	old := Config{Metadata: Metadata{ID: rand.Text()}, Path: store.Name(), Port: port}
+	if err := store.Mkdir("files", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(store, marker, old.Metadata); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(profile, "config.json", old); err != nil {
+		t.Fatal(err)
+	}
+	a, err := launch(profile, Setup{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	if a.store.key == nil || a.store.defaultEncrypted || a.Fingerprint == "" {
+		t.Fatal("plain store did not get a validated key")
+	}
+	persisted, _, err := readConfig(profile, Setup{})
+	if err != nil || persisted != a.Config {
+		t.Fatalf("migrated config not persisted: %+v, %v", persisted, err)
 	}
 }

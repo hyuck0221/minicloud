@@ -82,6 +82,11 @@ func handler(s Store, port int, proxyHost string) http.Handler {
 			search := strings.ToLower(q.Get("q"))
 			for _, f := range s.index() {
 				if strings.Contains(strings.ToLower(f.Name), search) {
+					if !f.Dir && f.Encrypted == nil {
+						if encrypted, err := s.fileEncryption(f.Path); err == nil {
+							f.Encrypted, f.EncryptionWarning = &encrypted, s.defaultEncrypted && !encrypted
+						}
+					}
 					items = append(items, f)
 				}
 			}
@@ -103,8 +108,20 @@ func handler(s Store, port int, proxyHost string) http.Handler {
 		case "POST /api/change":
 			s.change(w, r, changes)
 			return
+		case "POST /api/encryption":
+			s.changeEncryption(w, r, changes)
+			return
 		case "GET /api/annotations", "POST /api/annotations":
 			s.annotations(w, r, changes)
+			return
+		case "GET /api/categories":
+			s.listCategories(w, r, changes)
+			return
+		case "POST /api/categories/unlink":
+			s.unlinkCategory(w, r, changes)
+			return
+		case "POST /api/categories/manage":
+			s.manageCategories(w, r, changes)
 			return
 		case "GET /api/archive":
 			s.archive(w, r)
@@ -120,7 +137,7 @@ func handler(s Store, port int, proxyHost string) http.Handler {
 			items := []Entry{}
 			e := s.walk(p, search != "" || q.Get("recursive") == "1", func(n string, i fs.FileInfo) {
 				if strings.Contains(strings.ToLower(i.Name()), search) {
-					items = append(items, Entry{i.Name(), n, revision(i), i.IsDir(), i.Size(), i.ModTime().UnixMilli()})
+					items = append(items, s.entry(n, i))
 				}
 			})
 			if e != nil {

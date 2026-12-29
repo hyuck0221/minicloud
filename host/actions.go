@@ -22,10 +22,11 @@ import (
 )
 
 type updates struct {
-	write     sync.Mutex
-	uploading string // protected by write; only the queue head can upload
-	mu        sync.Mutex
-	next      chan struct{}
+	write      sync.Mutex
+	uploading  string        // protected by write; only the queue head can upload
+	categories categoryIndex // protected by write
+	mu         sync.Mutex
+	next       chan struct{}
 }
 
 func (u *updates) signal() {
@@ -111,7 +112,12 @@ func (s Store) change(w http.ResponseWriter, r *http.Request, u *updates) {
 			return
 		}
 		target := path.Join(path.Dir(f.Path), op.Name)
-		err := s.stage(target, strings.NewReader(*op.Text), func(tmp string) error {
+		encrypted, err := s.fileEncryption(f.Path)
+		if err != nil {
+			http.Error(w, "파일의 암호화 상태를 읽을 수 없습니다.", 422)
+			return
+		}
+		err = s.stageWithEncryption(target, strings.NewReader(*op.Text), encrypted, func(tmp string) error {
 			if !s.matches(f.Path, f.Version) {
 				return stale
 			}
@@ -140,6 +146,9 @@ func (s Store) change(w http.ResponseWriter, r *http.Request, u *updates) {
 			http.Error(w, "저장하지 못했습니다. 파일 이름과 원본 변경 여부를 확인하세요.", 409)
 			return
 		}
+		if target != f.Path {
+			u.updateCategories(s, f.Path, target)
+		}
 		u.signal()
 		w.WriteHeader(204)
 		return
@@ -149,7 +158,7 @@ func (s Store) change(w http.ResponseWriter, r *http.Request, u *updates) {
 			return
 		}
 	case "restore", "purge":
-		err := s.trashAction(op)
+		err := s.trashAction(op, u)
 		u.signal()
 		if err != nil {
 			http.Error(w, err.Error(), 409)
@@ -220,6 +229,13 @@ func (s Store) change(w http.ResponseWriter, r *http.Request, u *updates) {
 		w.WriteHeader(204)
 		return
 	}
+	var changedPaths []string
+	defer func() {
+		if len(changedPaths) != 0 {
+			u.updateCategories(s, changedPaths...)
+			u.signal()
+		}
+	}()
 	for i, f := range items {
 		var e error
 		switch op.Action {
@@ -233,11 +249,13 @@ func (s Store) change(w http.ResponseWriter, r *http.Request, u *updates) {
 			e = s.moveFile(f.Path, targets[i])
 		}
 		if e != nil {
-			u.signal()
 			http.Error(w, fmt.Sprintf("%d개 처리 후 중단했습니다. 이름 충돌과 저장 공간을 확인하세요.", i), 409)
 			return
 		}
-		u.signal()
+		changedPaths = append(changedPaths, targets[i])
+		if op.Action != "copy" {
+			changedPaths = append(changedPaths, f.Path)
+		}
 	}
 	w.WriteHeader(204)
 }
@@ -264,7 +282,11 @@ func (s Store) copyFile(from, to string) error {
 	if e != nil {
 		return e
 	}
-	return s.stage(to, src, func(tmp string) error {
+	encrypted, e := encryptedFile(f)
+	if e != nil {
+		return e
+	}
+	return s.stageWithEncryption(to, src, encrypted, func(tmp string) error {
 		if err := s.inheritAnnotations(f, tmp); err != nil {
 			return err
 		}
@@ -358,7 +380,12 @@ func (s Store) preview(w http.ResponseWriter, r *http.Request, p string, f *os.F
 	}
 	var src io.ReaderAt = f
 	n := info.Size()
-	if s.key != nil {
+	encrypted, e := encryptedFile(f)
+	if e != nil || (encrypted && s.key == nil) {
+		http.Error(w, corrupt.Error(), 422)
+		return
+	}
+	if encrypted {
 		src, n, e = age.DecryptReaderAt(f, n, s.key)
 		if e != nil {
 			http.Error(w, corrupt.Error(), 422)

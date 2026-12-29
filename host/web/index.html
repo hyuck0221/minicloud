@@ -29,6 +29,11 @@
           <button data-kind="document"><i data-icon="file"></i>문서</button>
           <button data-kind="video"><i data-icon="video"></i>동영상</button>
           <button data-kind="audio"><i data-icon="audio"></i>오디오</button>
+          <div id="categoryNavigation" aria-labelledby="categoryNavTitle">
+            <div class="group" id="categoryNavTitle">카테고리</div>
+            <button id="categoryNav"><i data-icon="tag"></i>전체</button>
+            <div id="pinnedCategories"></div>
+          </div>
         </nav>
         <div class="storageNav">
           <div id="storage" aria-label="저장 볼륨 공간">
@@ -91,6 +96,8 @@
             </div>
           </div>
           <div id="bulk">
+            <button id="renameCategory" hidden disabled><i data-icon="pencil"></i>이름 변경</button>
+            <button id="deleteCategories" class="danger" hidden disabled><i data-icon="trash"></i>카테고리 삭제</button>
             <button id="restore" hidden disabled>
               <i data-icon="restore"></i>복원
             </button>
@@ -101,6 +108,7 @@
               <i data-icon="down"></i>다운로드
             </button>
             <button id="copy" disabled><i data-icon="copy"></i>복사</button>
+            <button id="unlinkCategory" hidden disabled><i data-icon="unlink"></i>카테고리 해제</button>
             <button id="delete" class="danger" disabled>
               <i data-icon="trash"></i>삭제
             </button>
@@ -191,28 +199,41 @@
             autocomplete="off"
             hidden
           />
-          <button id="undoEdit" hidden>취소</button>
-          <button id="edit"><i data-icon="pencil"></i>수정</button>
         </div>
-        <dl id="info"></dl>
-        <form id="editForm" hidden>
-          <div class="actions">
-            <button id="saveEdit" class="primary">저장</button>
-          </div>
-        </form>
-        <output></output>
+        <dl id="info">
+          <dt>확장자</dt><dd id="fileExtension"></dd>
+          <dt>저장 크기</dt><dd id="fileSize"></dd>
+          <dt>수정일</dt><dd id="fileModified"></dd>
+          <dt>저장 위치</dt><dd id="fileLocation"></dd>
+          <dt id="fileEncryptionLabel">호스트 암호화</dt>
+          <dd>
+            <button id="fileEncryptionToggle" type="button" role="switch" aria-checked="false" aria-labelledby="fileEncryptionLabel" disabled>
+              <span class="switchTrack" aria-hidden="true"></span>
+            </button>
+          </dd>
+        </dl>
         <section class="annotations" aria-label="카테고리 및 메모">
-          <label for="tagInput">카테고리</label>
-          <ul id="tagList" aria-label="등록된 카테고리"></ul>
-          <input id="tagInput" placeholder="입력 후 쉼표 또는 Enter" autocomplete="off" disabled />
-          <label for="memo">메모</label>
-          <textarea id="memo" rows="7" maxlength="4000" placeholder="메모를 입력하세요" disabled></textarea>
-          <div class="annotationFooter">
-            <span id="annotationStatus" role="status"></span>
-            <button id="saveAnnotations" type="button" disabled>저장</button>
+          <div class="annotationField" id="categoryField" hidden>
+            <label for="tagInput">카테고리</label>
+            <input id="tagInput" form="editForm" placeholder="입력 후 쉼표 또는 Enter" autocomplete="off" hidden />
+            <ul id="tagList" aria-label="등록된 카테고리"></ul>
           </div>
+          <div class="annotationField" id="memoField" hidden>
+            <label for="memo">메모</label>
+            <p id="memoDisplay" hidden></p>
+            <textarea id="memo" form="editForm" rows="7" maxlength="4000" placeholder="메모를 입력하세요" hidden></textarea>
+          </div>
+          <span id="annotationStatus" role="status"></span>
         </section>
       </div>
+      <footer class="drawerFooter">
+        <output></output>
+        <button id="edit" type="button"><i data-icon="pencil"></i>수정</button>
+        <form id="editForm" class="actions" hidden>
+          <button id="undoEdit" type="button">취소</button>
+          <button id="saveEdit" class="primary">저장</button>
+        </form>
+      </footer>
     </section>
     <dialog id="destination">
       <div class="title">
@@ -231,6 +252,18 @@
         <button data-close>취소</button
         ><button id="apply" class="primary">복사</button>
       </div>
+    </dialog>
+    <dialog id="renameCategoryDialog" aria-labelledby="renameCategoryTitle">
+      <form id="renameCategoryForm">
+        <h2 id="renameCategoryTitle">카테고리 이름 변경</h2>
+        <label for="newCategoryName">새 카테고리 이름</label>
+        <input id="newCategoryName" autocomplete="off" required />
+        <output id="categoryRenameError"></output>
+        <div class="actions">
+          <button type="button" data-close>취소</button>
+          <button id="saveCategoryName" class="primary">변경</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="confirm">
       <h2 id="confirmTitle"></h2>
