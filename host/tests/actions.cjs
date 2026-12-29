@@ -14,6 +14,7 @@ async function test() {
       p.setDefaultTimeout(8000);
       p.on("pageerror", (e) => fatal.push(e));
       await p.goto(`http://127.0.0.1:${c.Port ?? 47831}/`);
+      await require("./approve.cjs")(p);
     }
     const click = (s) => a.locator(s).click();
     const item = (name, p = a) => p.locator(".item").filter({ hasText: name });
@@ -68,7 +69,7 @@ async function test() {
     wav.write("data", 36);
     wav.writeUInt32LE(8000, 40);
     wav.fill(128, 44);
-    const png = await a.locator(".brand").screenshot();
+    const png = await a.locator("#app .brand").screenshot();
     await a.setInputFiles("#picker", [
       file("first.txt", "hello"),
       file("second.txt", "world"),

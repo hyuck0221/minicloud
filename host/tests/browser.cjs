@@ -14,6 +14,7 @@ async function run() {
       throw err;
     });
     await page.goto(`http://127.0.0.1:${c.Port ?? 47831}/`);
+    await require("./approve.cjs")(page);
     const el = (id) => page.locator("#" + id);
     assert.equal(await page.locator("input[type=password]").count(), 0);
     await el("app").waitFor();
@@ -63,7 +64,7 @@ async function run() {
     }
     assert.equal((await page.context().cookies()).length, 0);
     console.log(
-      "PASS browser round trip, mobile search, disk and no session. Encrypted =",
+      "PASS browser round trip, mobile search, disk and device session. Encrypted =",
       c.Encrypted,
     );
   } finally {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -8,12 +9,19 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"strconv"
 	"sync"
 	"time"
 )
 
 // Only the head may stream a body. Queued browsers retain the original File objects.
 type ticket struct {
+	owner                        *session
+	offset                       int64
+	busy                         bool
+	pipe                         *io.PipeWriter
+	result                       chan error
+	idle                         *time.Timer
 	ID, Batch                    string
 	Name, Path                   string
 	Size                         int64
@@ -65,7 +73,7 @@ func (q *uploadQueue) enqueue(w http.ResponseWriter, r *http.Request, s Store) {
 			return
 		}
 		ids[i] = rand.Text()
-		jobs[i] = &ticket{ID: ids[i], Batch: batch, Name: v.Name, Path: v.Path, Size: v.Size}
+		jobs[i] = &ticket{owner: client(r), ID: ids[i], Batch: batch, Name: v.Name, Path: v.Path, Size: v.Size}
 	}
 	q.mu.Lock()
 	if len(q.jobs)+len(jobs) > 10000 {
@@ -74,6 +82,9 @@ func (q *uploadQueue) enqueue(w http.ResponseWriter, r *http.Request, s Store) {
 		return
 	}
 	q.jobs = append(q.jobs, jobs...)
+	if owner := client(r); owner != nil {
+		owner.watchQueue.Do(func() { context.AfterFunc(owner.ctx, func() { q.drop(owner) }) })
+	}
 	if len(q.jobs) == len(jobs) {
 		q.arm()
 	}
@@ -81,11 +92,11 @@ func (q *uploadQueue) enqueue(w http.ResponseWriter, r *http.Request, s Store) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(ids)
 }
-func (q *uploadQueue) control(w http.ResponseWriter, id string, cancel bool) {
+func (q *uploadQueue) control(w http.ResponseWriter, id string, cancel bool, owner *session) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for i, t := range q.jobs {
-		if t.ID != id {
+		if t.ID != id || owner != t.owner {
 			continue
 		}
 		if !cancel {
@@ -115,58 +126,120 @@ func (q *uploadQueue) control(w http.ResponseWriter, id string, cancel bool) {
 	http.Error(w, "대기 항목이 만료되었습니다.", 410)
 }
 
-type timedBody struct {
-	io.Reader
-	c *http.ResponseController
-	q *uploadQueue
-	t *ticket
+func (q *uploadQueue) drop(owner *session) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	keep := q.jobs[:0]
+	for _, t := range q.jobs {
+		if t.owner == owner {
+			if !t.running {
+				continue
+			}
+			if !t.committed {
+				t.canceled = true
+				t.abort()
+			}
+		}
+		keep = append(keep, t)
+	}
+	clear(q.jobs[len(keep):])
+	q.jobs = keep
+	q.arm()
 }
 
-func (b timedBody) Read(p []byte) (int, error) {
-	b.q.mu.Lock()
-	if b.t.canceled {
-		b.q.mu.Unlock()
-		return 0, fs.ErrClosed
-	}
-	b.c.SetReadDeadline(time.Now().Add(2 * time.Minute))
-	b.q.mu.Unlock()
-	return b.Reader.Read(p)
-}
+// Exactly one staging writer consumes all authenticated blocks of a ticket.
+// Acknowledging a block only after the pipe write applies disk backpressure.
 func (q *uploadQueue) receive(w http.ResponseWriter, r *http.Request, s Store, changes *updates) {
+	query := r.URL.Query()
+	owner := client(r)
+	var offset int64
+	if owner != nil {
+		var err error
+		offset, err = strconv.ParseInt(query.Get("offset"), 10, 64)
+		if err != nil || r.ContentLength > 1<<20 {
+			http.Error(w, "잘못된 전송 구간입니다.", 400)
+			return
+		}
+	}
 	q.mu.Lock()
-	if len(q.jobs) == 0 || q.jobs[0].ID != r.URL.Query().Get("id") || q.jobs[0].running {
+	if len(q.jobs) == 0 || q.jobs[0].ID != query.Get("id") || q.jobs[0].owner != owner {
 		q.mu.Unlock()
 		http.Error(w, "업로드 순서를 확인하세요.", 409)
 		return
 	}
 	t := q.jobs[0]
-	t.running = true
-	q.arm()
-	controller := http.NewResponseController(w)
-	t.abort = func() { controller.SetReadDeadline(time.Now()) }
+	if t.busy || t.canceled || offset != t.offset || r.ContentLength < 0 || r.ContentLength > t.Size-offset || (r.ContentLength == 0 && t.Size > 0) || (owner == nil && t.Size != r.ContentLength) {
+		q.mu.Unlock()
+		http.Error(w, "전송 순서와 크기를 확인하세요.", 409)
+		return
+	}
+	if !t.running {
+		t.running = true
+		q.arm()
+		in, out := io.Pipe()
+		t.pipe = out
+		t.abort = func() { out.CloseWithError(fs.ErrClosed) }
+		t.idle = time.AfterFunc(2*time.Minute, t.abort)
+		t.result = make(chan error, 1)
+		go q.writeFile(t, in, s, changes)
+	}
+	t.busy = true
+	t.idle.Reset(2 * time.Minute)
 	q.mu.Unlock()
+	n, err := io.Copy(t.pipe, r.Body)
+	q.mu.Lock()
+	t.offset += n
+	if err == nil && n == r.ContentLength && !t.canceled && r.Context().Err() == nil {
+		if t.offset < t.Size {
+			t.busy = false
+			q.mu.Unlock()
+			w.WriteHeader(202)
+			return
+		}
+		t.pipe.Close()
+	} else {
+		t.canceled = true
+		t.abort()
+	}
+	q.mu.Unlock()
+	err = <-t.result
+	if errors.Is(err, fs.ErrExist) {
+		http.Error(w, "같은 이름의 항목이 이미 있습니다. 휴지통도 확인하세요.", 409)
+		return
+	}
+	if err != nil {
+		http.Error(w, "전송 중단 또는 저장 실패", 400)
+		return
+	}
+	w.WriteHeader(201)
+}
+
+func (q *uploadQueue) writeFile(t *ticket, in *io.PipeReader, s Store, changes *updates) {
 	changes.write.Lock()
 	changes.uploading = t.Path
 	changes.write.Unlock()
 	target := path.Join(t.Path, t.Name)
 	var err error
-	if r.ContentLength != t.Size || !s.check(t.Path, false) {
+	if !s.check(t.Path, false) {
 		err = fs.ErrInvalid
 	} else if existing, e := s.Lstat(target); e == nil && s.hidden(existing) {
 		err = fs.ErrExist
 	} else {
-		err = s.stage(target, timedBody{r.Body, controller, q, t}, func(tmp string) (commitErr error) {
+		err = s.stage(target, in, func(tmp string) error {
 			changes.write.Lock()
 			defer changes.write.Unlock()
 			q.mu.Lock()
 			defer q.mu.Unlock()
-			defer func() { t.committed = commitErr == nil }()
-			if t.canceled || r.Context().Err() != nil {
+			if t.canceled || t.offset != t.Size || (t.owner != nil && t.owner.ctx.Err() != nil) {
 				return fs.ErrClosed
 			}
-			return publish(s.Root, tmp, target)
+			err := publish(s.Root, tmp, target)
+			t.committed = err == nil
+			return err
 		})
 	}
+	in.CloseWithError(err)
+	t.idle.Stop()
 	changes.write.Lock()
 	changes.uploading = ""
 	changes.write.Unlock()
@@ -174,15 +247,8 @@ func (q *uploadQueue) receive(w http.ResponseWriter, r *http.Request, s Store, c
 	q.jobs = q.jobs[1:]
 	q.arm()
 	q.mu.Unlock()
-	controller.SetReadDeadline(time.Time{})
-	if err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			http.Error(w, "같은 이름의 항목이 이미 있습니다. 휴지통도 확인하세요.", 409)
-		} else {
-			http.Error(w, "전송 중단 또는 저장 실패", 400)
-		}
-		return
+	if err == nil {
+		changes.changed(s, target)
 	}
-	changes.changed(s, target)
-	w.WriteHeader(201)
+	t.result <- err
 }

@@ -6,11 +6,27 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>minicloud</title>
     <link rel="stylesheet" href="/style.css" />
+    <script defer src="/age.js"></script>
+    <script defer src="/secure.js"></script>
     <script defer src="/search.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
-    <div id="app">
+    <div id="pair">
+      <div class="device-card">
+        <div class="brand"><img src="/favicon.svg" width="30" height="30" alt="">minicloud</div>
+        <h1 id="pairTitle">브라우저 연결</h1>
+        <p id="pairText" role="status">파일을 열려면 Mac에서 이 브라우저의 연결을 승인해 주세요.</p>
+        <div id="pairCode" hidden></div>
+        <div id="pairOptions" hidden>
+          <label><input type="checkbox" id="remember"> 이 브라우저 기억하기</label>
+          <button class="primary" id="pairButton">Mac에 연결 요청</button>
+        </div>
+        <button id="retryPair" class="primary" hidden>다시 시도</button>
+        <button id="forget" hidden>이 브라우저 등록 정보 지우기</button>
+      </div>
+    </div>
+    <div id="app" hidden>
       <aside>
         <div class="brand">
           <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">

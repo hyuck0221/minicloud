@@ -8,7 +8,13 @@ struct ServerSettings: Codable, Equatable {
   var Port: Int?
   var port: Int { Port ?? defaultPort }
 }
+struct Device: Decodable {
+  let ID, Name, Code: String
+  let Remember, Online: Bool
+}
 struct Report: Decodable {
+  let Pending, Devices: [Device]?
+  let Notice: String?
   let Port, Files: Int?
   let Warning: String?
   let Path: String?
@@ -124,6 +130,20 @@ struct Report: Decodable {
     if panel.runModal() == .OK, let selected = panel.url {
       path = selected.resolvingSymlinksInPath().path
     }
+  }
+  func decide(_ command: String, _ device: Device) {
+    if command == "revoke" {
+      let alert = NSAlert()
+      alert.messageText = "이 브라우저의 연결을 해제할까요?"
+      alert.informativeText = "현재 전송과 세션을 종료합니다. 다시 연결하려면 승인이 필요합니다."
+      alert.addButton(withTitle: "취소")
+      alert.addButton(withTitle: "연결 해제")
+      guard alert.runModal() == .alertSecondButtonReturn else { return }
+    }
+    do {
+      let data = try JSONEncoder().encode(["Action": command, "ID": device.ID])
+      try input?.fileHandleForWriting.write(contentsOf: data + Data([10]))
+    } catch { self.error = "기기 설정을 전달할 수 없습니다." }
   }
   func stop() {
     let p = process
@@ -277,6 +297,43 @@ struct Home: View {
           ? "0 B" : ByteCountFormatter.string(fromByteCount: bytes ?? 0, countStyle: .decimal))
     }
   }
+  func access(_ state: Report) -> some View {
+    let requests = state.Pending ?? []
+    let devices = state.Devices ?? []
+    return ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        Text("연결 요청").font(.headline)
+        Text("직접 요청한 브라우저의 확인 번호가 일치할 때만 승인하세요. 요청은 2분 뒤 만료됩니다.")
+          .foregroundStyle(.secondary)
+        if let notice = state.Notice, !notice.isEmpty { Text(notice).foregroundStyle(.red) }
+        if requests.isEmpty { Text("대기 중인 요청이 없습니다.").padding(.vertical, 10) }
+        ForEach(requests.sorted { $0.Code < $1.Code }, id: \.ID) { item in
+          HStack(spacing: 14) {
+            Text(item.Code).font(.title2.bold().monospacedDigit()).foregroundStyle(accent)
+            Text(item.Name)
+            Text(item.Remember ? "기억하기" : "이번 세션만").foregroundStyle(.secondary)
+            Spacer()
+            Button("거절") { host.decide("deny", item) }
+            Button("승인") { host.decide("approve", item) }.buttonStyle(.borderedProminent)
+          }.padding(14).background(panel).cornerRadius(8)
+        }
+        Divider()
+        Text("승인한 브라우저").font(.headline)
+        if devices.isEmpty { Text("등록된 브라우저가 없습니다.").foregroundStyle(.secondary) }
+        ForEach(devices.sorted { $0.ID < $1.ID }, id: \.ID) { item in
+          HStack(spacing: 12) {
+            Image(systemName: "globe")
+            Text(item.Name)
+            Text(String(item.ID.prefix(8))).font(.system(.caption, design: .monospaced))
+            Spacer()
+            Text(item.Remember ? "등록됨" : "일회용").foregroundStyle(.secondary)
+            Text(item.Online ? "세션 유효" : "연결 대기").foregroundStyle(.secondary)
+            Button("연결 해제") { host.decide("revoke", item) }
+          }.padding(14).background(panel).cornerRadius(8)
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
   func dashboard(_ state: Report) -> some View {
     let total = Double(state.Total ?? 0)
     let ratio = total > 0 ? max(0, min(1, 1 - Double(state.Free ?? 0) / total)) : 0
@@ -414,6 +471,7 @@ struct Home: View {
         if host.configured {
           Picker("화면", selection: $host.tab) {
             Text("대시보드").tag(0)
+            Text((host.report?.Pending ?? []).isEmpty ? "연결 기기" : "연결 기기 •").tag(2)
             Text(host.pending ? "설정 •" : "설정").tag(1)
           }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(host.starting)
         }
@@ -423,7 +481,7 @@ struct Home: View {
       } else if !host.configured || host.tab == 1 {
         settings
       } else if let report = host.report {
-        dashboard(report)
+        if host.tab == 2 { access(report) } else { dashboard(report) }
       } else {
         Label("서버가 중지되었습니다. 설정에서 다시 시도하세요.", systemImage: "exclamationmark.triangle").frame(
           maxWidth: .infinity, maxHeight: .infinity)

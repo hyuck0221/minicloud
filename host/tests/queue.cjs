@@ -12,6 +12,7 @@ async function test() {
     for (const p of [a, b]) {
       p.setDefaultTimeout(12000);
       await p.goto(`http://127.0.0.1:${c.Port ?? 47831}/`);
+      await require("./approve.cjs")(p);
       await p.locator("#connection").getByText("호스트 연결됨").waitFor();
     }
     const client = await a.context().newCDPSession(a);

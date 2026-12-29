@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"io"
@@ -15,17 +16,45 @@ import (
 //go:embed web/*
 var assets embed.FS
 
-func handler(s Store, port int, proxyHost string) http.Handler {
-	return serveFiles(s, port, proxyHost, &updates{next: make(chan struct{})})
+func fileAPI(s Store, port int, proxyHost string, changes *updates, auth *devices) http.Handler {
+	routes := fileRoutes(s, changes)
+	return webHandler(port, proxyHost, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && (r.URL.Path == "/api/device/start" || r.URL.Path == "/api/device/finish") {
+			auth.connect(w, r)
+			return
+		}
+		session, keys := auth.authenticate(r)
+		if session == nil {
+			http.Error(w, "Mac에서 연결을 승인하세요.", 401)
+			return
+		}
+		ctx, cancel := context.WithCancel(context.WithValue(r.Context(), clientKey{}, session))
+		stop := context.AfterFunc(session.ctx, cancel)
+		defer stop()
+		defer cancel()
+		r = r.WithContext(ctx)
+		if r.Method == "POST" {
+			if readSealed(w, r, b64.EncodeToString(keys[:32])) != nil || ctx.Err() != nil {
+				http.Error(w, "암호화된 요청을 확인할 수 없습니다.", 400)
+				return
+			}
+		}
+		if r.URL.Path != "/api/events" && r.URL.Path != "/api/turn" {
+			out := &encryptedResponse{ResponseWriter: w, ctx: ctx, password: b64.EncodeToString(keys[32:])}
+			routes.ServeHTTP(out, r)
+			out.finish()
+			return
+		}
+		routes.ServeHTTP(w, r)
+	}))
 }
-func serveFiles(s Store, port int, proxyHost string, changes *updates) http.Handler {
+func webHandler(port int, proxyHost string, next http.Handler) http.Handler {
 	address := loopback(port)
 	localhost := "localhost:" + strconv.Itoa(port)
 	if port == 80 {
 		address = "127.0.0.1"
 		localhost = "localhost"
 	}
-	queue := new(uploadQueue)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -57,7 +86,7 @@ func serveFiles(s Store, port int, proxyHost string, changes *updates) http.Hand
 			case "/api/health":
 				io.WriteString(w, "minicloud-ok")
 				return
-			case "/", "/app.js", "/search.js", "/style.css", "/favicon.svg":
+			case "/", "/age.js", "/secure.js", "/app.js", "/search.js", "/style.css", "/favicon.svg":
 				name := r.URL.Path
 				if name == "/" {
 					name = "/index.html"
@@ -73,6 +102,13 @@ func serveFiles(s Store, port int, proxyHost string, changes *updates) http.Hand
 			return
 		}
 
+		next.ServeHTTP(w, r)
+	})
+}
+func fileRoutes(s Store, changes *updates) http.Handler {
+	queue := new(uploadQueue)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
 		q := r.URL.Query()
 		p := q.Get("path")
 		action := r.Method + " " + r.URL.Path
@@ -104,7 +140,7 @@ func serveFiles(s Store, port int, proxyHost string, changes *updates) http.Hand
 			queue.enqueue(w, r, s)
 			return
 		case "GET /api/turn", "POST /api/cancel":
-			queue.control(w, q.Get("id"), r.Method == "POST")
+			queue.control(w, q.Get("id"), r.Method == "POST", client(r))
 			return
 		case "POST /api/upload":
 			queue.receive(w, r, s, changes)
@@ -173,29 +209,36 @@ func serveFiles(s Store, port int, proxyHost string, changes *updates) http.Hand
 			changes.changed(s, n)
 			w.WriteHeader(201)
 		case "GET /api/preview", "GET /api/download":
-			f, e := s.Open(p)
-			if e != nil {
-				http.Error(w, "파일을 열 수 없습니다.", 404)
-				return
-			}
-			defer f.Close()
-			if action == "GET /api/preview" {
-				s.preview(w, r, p, f)
-				return
-			}
-			src, size, e := s.reader(f)
-			if e != nil {
-				http.Error(w, corrupt.Error(), 422)
-				return
-			}
-			h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(p)}))
-			h.Set("Content-Type", "application/octet-stream")
-			h.Set("Content-Length", strconv.FormatInt(size, 10))
-			if _, e = io.Copy(w, src); e != nil {
-				panic(http.ErrAbortHandler)
-			}
+			s.sendFile(w, r)
 		default:
 			http.NotFound(w, r)
 		}
 	})
+}
+
+func (s Store) sendFile(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Query().Get("path")
+
+	h := w.Header()
+	f, e := s.Open(p)
+	if e != nil {
+		http.Error(w, "파일을 열 수 없습니다.", 404)
+		return
+	}
+	defer f.Close()
+	if r.URL.Path == "/api/preview" {
+		s.preview(w, r, p, f)
+		return
+	}
+	src, size, e := s.reader(f)
+	if e != nil {
+		http.Error(w, corrupt.Error(), 422)
+		return
+	}
+	h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": path.Base(p)}))
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Length", strconv.FormatInt(size, 10))
+	if n, e := io.Copy(w, src); e != nil || n != size {
+		panic(http.ErrAbortHandler)
+	}
 }

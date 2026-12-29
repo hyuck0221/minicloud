@@ -109,12 +109,7 @@ function fail(e) {
   $("error").textContent = e.message;
 }
 async function request(url, body, signal) {
-  const res = await fetch(
-    "/api/" + url,
-    body === undefined
-      ? { signal }
-      : { signal, method: "POST", headers: { "X-Minicloud": "1" }, body },
-  );
+  const res = await secure.request("/api/"+url, body, signal);
   if (!res.ok) {
     const message = await res.text();
 
@@ -532,7 +527,7 @@ async function refreshStorage() {
   }
 }
 setInterval(() => {
-  if (!document.hidden) refreshStorage();
+  if (secure.connected() && !document.hidden) refreshStorage();
 }, 15000);
 let renderedQuery = "";
 async function refresh(live = false) {
@@ -717,7 +712,7 @@ function download(files) {
   const q = new URLSearchParams();
   for (const f of files) q.append(single ? "path" : "item", f.Path);
   const link = node("a", "");
-  link.href = "/api/" + (single ? "download" : "archive") + "?" + q;
+  link.href = secure.url((single ? "download" : "archive") + "?" + q);
   link.click();
 }
 $("download").onclick = () => download([...selected.values()]);
@@ -1195,7 +1190,7 @@ function showDetails(f, link) {
         $("media").textContent = "이 브라우저에서 미리 볼 수 없습니다.";
     };
     media.src =
-      "/api/preview?" + new URLSearchParams({ path: f.Path, v: f.Version });
+      secure.url("preview?" + new URLSearchParams({ path: f.Path, v: f.Version }));
     $("media").append(media);
   } else $("media").append(icon("file"));
   const dot = f.Name.lastIndexOf(".");
@@ -1423,24 +1418,23 @@ function createJob(file, dest) {
   state(j, "대기 중");
   return j;
 }
-function send(j) {
-  return new Promise((resolve, reject) => {
-    const xhr = (j.xhr = new XMLHttpRequest());
-    xhr.open("POST", "/api/upload?id=" + j.id);
-    xhr.setRequestHeader("X-Minicloud", "1");
-    state(j, "업로드 중");
-    xhr.upload.onprogress = (e) => {
-      if (j.finished) return;
-      const percent = e.total ? Math.floor((100 * e.loaded) / e.total) : 0;
-      j.bar.value = percent;
-      j.status.textContent = percent === 100 ? "저장 중" : percent + "%";
-    };
-    xhr.onload = () =>
-      xhr.status === 201 ? resolve() : reject(Error(xhr.responseText));
-    xhr.onerror = () => reject(Error("서버 연결을 확인하세요."));
-    xhr.onabort = () => reject(Error("전송 중단"));
-    xhr.send(j.file);
-  });
+async function send(j) {
+  const controller = (j.xhr = new AbortController());
+  const file = j.file;
+  state(j, "업로드 중");
+  const block = 1024 * 1024;
+  for (let offset = 0; ; offset += block) {
+    const bytes = new Uint8Array(await file.slice(offset, offset + block).arrayBuffer());
+    const end = offset + bytes.length;
+    const last = end === file.size;
+    if (j.canceled) throw Error("전송 중단");
+    if (last) j.status.textContent = "저장 중";
+    const response = await request("upload?id=" + j.id + "&offset=" + offset, bytes, controller.signal);
+    if (response.status !== (last ? 201 : 202)) throw Error("업로드 순서를 확인하세요.");
+    if (last) return;
+    j.bar.value = Math.floor(100 * end / file.size);
+    j.status.textContent = j.bar.value + "%";
+  }
 }
 async function enqueue(files, dest) {
   if (!files.length) return;
@@ -1496,22 +1490,27 @@ window.addEventListener("drop", (e) => {
     enqueue([...e.dataTransfer.files], path);
 });
 window.addEventListener("beforeunload", (e) => {
-  if (pendingUploads || dirty()) {
+  if (secure.connected() && (pendingUploads || dirty())) {
     e.preventDefault();
     e.returnValue = true;
   }
 });
-const events = new EventSource("/api/events");
+
 let updateTimer;
-events.onmessage = () => {
+function changed() {
   if (updateTimer) return;
   updateTimer = setTimeout(() => {
     updateTimer = null;
     refresh(true);
     if ($("destination").open) folders(dest);
   }, 80);
-};
-events.onerror = () => {
+}
+function disconnected() {
   $("connection").textContent = "다시 연결 중…";
-};
-setupSearch();refreshStorage();refresh();
+}
+secure.start(() => {
+  setupSearch();
+  refreshStorage();
+  refresh();
+  secure.events(changed, disconnected);
+});

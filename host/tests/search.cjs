@@ -14,6 +14,7 @@ async function run() {
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(9000);
     await page.goto("http://127.0.0.1:" + config.Port);
+    await require("./approve.cjs")(page);
     const dir = "여행" + Date.now(),
       base = config.Path + "/files/" + dir;
     fs.mkdirSync(base);
