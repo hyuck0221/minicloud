@@ -510,104 +510,6 @@ dialog .actions {
     grid-template-columns: 16px minmax(0, 1fr) 84px 132px;
   }
 }
-@media (max-width: 800px) {
-  :root {
-    --pad: 16px;
-  }
-  #app {
-    display: block;
-  }
-  aside {
-    position: static;
-    height: auto;
-    border: 0;
-    background: white;
-  }
-  .brand {
-    height: 54px;
-    padding: 0 var(--pad);
-    font-size: 20px;
-  }
-  nav {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    margin: 0;
-    padding: 0 var(--pad) 8px;
-  }
-  nav button {
-    height: 34px;
-    padding: 0 4px;
-    justify-content: center;
-    gap: 6px;
-    font-size: 13px;
-  }
-  .group,
-  .connection,
-  kbd {
-    display: none;
-  }
-  header {
-    height: auto;
-    flex-wrap: wrap;
-    gap: 10px;
-    padding-block: 8px 12px;
-  }
-  header label {
-    width: 100%;
-  }
-  input {
-    font-size: 16px;
-  }
-  .actions button {
-    height: 36px;
-    padding: 0 12px;
-  }
-  .bar {
-    min-height: 68px;
-    gap: 8px;
-  }
-  #crumbs {
-    font-size: 17px;
-    gap: 5px;
-  }
-  .tools {
-    gap: 6px;
-  }
-}
-@media (max-width: 590px) {
-  .row {
-    --row-gap: 8px;
-    grid-template-columns: 16px minmax(0, 1fr) 72px;
-    padding: 0;
-  }
-  .date {
-    display: none;
-  }
-  .grid #list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .grid .row {
-    padding: 6px 10px;
-  }
-  .size {
-    font-size: 12px;
-  }
-  .item {
-    font-size: 13px;
-  }
-  #app:not(.grid) .encryption-warning {
-    border-radius: 2px;
-  }
-  #app:not(.grid) .encryption-warning svg {
-    stroke-width: 2.5;
-  }
-}
-@media (max-width: 640px) {
-  nav {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 .heading .size {
   flex-direction: row-reverse;
 }
@@ -895,20 +797,6 @@ textarea {
 #yes {
   color: white;
   background: #b73329;
-}
-@media (max-width: 640px) {
-  #bulk,
-  #bulk .actions {
-    padding: 0;
-    gap: 4px;
-  }
-  #bulk button {
-    padding: 0 6px;
-    font-size: 12px;
-  }
-  #bulk button svg {
-    display: none;
-  }
 }
 @media (max-width: 590px) {
   #queue {
@@ -1296,28 +1184,6 @@ textarea {
   background: #4074ff;
   border-radius: 4px;
 }
-@media (max-width: 800px) {
-  .storageNav {
-    margin: 0 var(--pad) 4px;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    gap: 20px;
-  }
-  #storage {
-    border: none;
-    padding: 0;
-  }
-  #usage {
-    margin-top: 6px;
-  }
-  #trash {
-    height: 34px;
-    gap: 6px;
-    padding-inline: 6px;
-    font-size: 13px;
-  }
-}
-
 #categoryNavigation,
 #pinnedCategories {
   display: flex;
@@ -1434,38 +1300,6 @@ textarea {
     margin-bottom: 6px;
   }
 }
-@media (max-width: 800px) {
-  #categoryNavigation {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    flex-direction: row;
-  }
-  #categoryNavTitle {
-    display: block;
-    flex: none;
-    margin: 0 8px 0 0;
-    padding: 0;
-    border: 0;
-  }
-  #pinnedCategories {
-    contain: none;
-    flex-direction: row;
-    min-height: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-    scrollbar-gutter: auto;
-  }
-  #pinnedCategories button {
-    max-width: min(220px, 48vw);
-  }
-  #categoryNavigation button {
-    width: auto;
-    padding: 0 8px;
-  }
-}
-
 /* Search */
 header {justify-content:flex-start;gap:10px}
 header label {min-width:0}
@@ -1555,30 +1389,11 @@ mark {background:#ffecaa;color:inherit;border-radius:2px}
 #app:not(.grid) .rowTools {position:absolute;right:8px}
 #app:not(.grid) .row:has(.rowTools) .date {font-size:12px}
 .grid .rowTools {grid-column:1/-1;justify-content:flex-end}
-@media(max-width:1000px){
+@media(min-width:801px) and (max-width:1000px){
  #app:not(.grid) .row:has(.rowTools) .date {display:none}
  #app:not(.grid) .row:has(.rowTools),#app:not(.grid):not(.category-catalog) .heading {grid-template-columns:16px minmax(0,1fr) 76px 60px;column-gap:8px}
  #app:not(.grid):not(.category-catalog) .heading .date{display:none}
 }
-@media(max-width:800px){
- header {flex-wrap:nowrap;gap:6px}
- header label {flex:1}
- #filterButton,#exitSearch{padding-inline:7px}
- #app.finding aside {display:none}
- #app.finding header {position:sticky;top:0;background:white;z-index:4}
- nav {grid-template-columns:repeat(4,minmax(0,1fr))}
- #filterButton svg{display:none}
- .rowTools{right:0}
- #app:not(.grid) .rowTools{right:0}
- .bar{flex-wrap:wrap}
-
-}
-@media(max-width:590px){
- #app:not(.grid) .row:has(.rowTools),#app:not(.grid):not(.category-catalog) .heading {grid-template-columns:16px minmax(0,1fr) 58px 60px;column-gap:6px}
- nav button{font-size:12px;gap:3px}
- nav button svg{width:16px}
-}
-
 #app.searching #bulk:has(#download:disabled), #app.searching #bulk .actions {display:none}
 #pair {
   display: grid;
@@ -1609,3 +1424,204 @@ mark {background:#ffecaa;color:inherit;border-radius:2px}
   border-radius: 8px;
 }
 #forget { font-size: 13px; color: var(--soft); }
+
+#mobileTop, #mobileTabs, #clearSelection { display: none; }
+
+@media (max-width: 800px) {
+  :root {
+    --pad: clamp(14px, 4.5vw, 28px);
+    --dock: calc(68px + env(safe-area-inset-bottom));
+    scroll-padding-bottom: var(--dock);
+  }
+  #app { display: block; padding-bottom: var(--dock); }
+  #mobileTop {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--pad);
+    height: 68px;
+  }
+  #mobileTop .brand { padding: 0; height: auto; font-size: 20px; gap: 6px; }
+  #mobileTop .actions { gap: 6px; }
+  #mobileTop button { height: 42px; border-radius: 13px; gap: 6px; padding: 0 13px; }
+  #mobileTop #new { width: 42px; font-size: 0; gap: 0; padding: 0; }
+  #mobileTop #new svg { width: 22px; height: 22px; }
+  #mobileTop .actions:has(#upload:disabled), #app.finding #mobileTop, kbd { display: none; }
+  header {
+    height: auto;
+    padding-block: 4px 8px;
+    gap: 8px;
+    border: 0;
+  }
+  #app.finding header { position: sticky; top: 0; background: white; z-index: 2; padding-top: 10px; }
+  header label { flex: 1; height: 44px; border-radius: 14px; background: #f2f5f9; }
+  input, textarea, #filters :is(input,select), #order { font-size: 16px; }
+  #filterButton, #exitSearch { height: 44px; padding: 0; width: 44px; border-radius: 14px; }
+  #filterButton { font-size: 0; gap: 0; background: #f2f5f9; border-color: transparent; color: #42506a; }
+  #searchScope { overflow-wrap: anywhere; }
+  .bar { min-height: 62px; gap: 8px; flex-wrap: wrap; }
+  #crumbs { font-size: 22px; padding: 0; gap: 6px; }
+  #crumbs:has(button) { width: 100%; padding-top: 8px; font-size: 18px; }
+  #crumbs button { min-height: 40px; font-size: 15px; }
+  #count { font-size: 13px; }
+  .tools { gap: 4px; }
+  .tools button { width: 40px; height: 40px; }
+  .toggle { border: none; border-radius: 12px; background: #f2f5f9; padding: 3px; }
+  .toggle button { height: 34px; border-radius: 10px; }
+  .toggle [aria-pressed="true"] { background: white; color: var(--blue); box-shadow: 0 1px 4px #142c5420; }
+
+  /* Keep navigation and selection actions in the same thumb reach. */
+  #mobileTabs, #app.selecting #bulk {
+    display: flex;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 2;
+    height: var(--dock);
+    padding: 0 6px env(safe-area-inset-bottom);
+    background: white;
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -4px 18px #16274808;
+    gap: 0;
+  }
+  #app.selecting #mobileTabs, #bulk { display: none; }
+  #mobileTabs button, #bulk button {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    height: 100%;
+    gap: 5px;
+    padding: 0;
+    font-weight: 600;
+    font-size: 12px;
+  }
+  #mobileTabs button { color: #67758b; }
+  #mobileTabs svg, #bulk svg { width: 22px; height: 22px; }
+  #mobileTabs .active { color: var(--blue); }
+  #mobileTabs .active svg { fill: #e2ecff; }
+  #app:has(#unlinkCategory:not([hidden])) #bulk button { font-size: 11px; }
+  #queue { bottom: calc(var(--dock) + 8px); right: 16px; }
+  body:has(dialog[open]) { overflow: hidden; }
+  #moreMenu {
+    margin: auto auto 0;
+    width: min(100%, 520px);
+    max-width: 100%;
+    border-radius: 24px 24px 0 0;
+    padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+  }
+  .title button { width: 44px; height: 44px; }
+  aside { position: static; height: auto; border: none; background: white; --nav-row: 46px; }
+  nav { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); margin: 0; gap: 6px; }
+  nav button, #trash { background: #f5f7fb; border-radius: 12px; }
+  .group, #categoryNavigation { grid-column: 1/-1; }
+  .group { margin: 0; padding: 12px 0 6px; border: none; }
+  #pinnedCategories { contain: none; overflow: visible; scrollbar-gutter: auto; }
+  .storageNav { margin: 6px 0 0; }
+  #trash { grid-row: 1; }
+  #storage { margin-top: 6px; }
+  .connection { margin: 0; padding: 0 10px; }
+
+  /* List and grid share the sort controls and file metadata. */
+  #app main .heading.row {
+    display: flex;
+    gap: 6px;
+    padding: 0;
+    background: white;
+    min-height: 44px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+  }
+  #app .heading label { display: flex; margin-right: auto; height: 44px; white-space: normal; word-break: keep-all; }
+  #app main .heading button[data-sort] {
+    display: flex;
+    min-width: 42px;
+    margin: 0;
+    gap: 2px;
+    height: 44px;
+  }
+  #app.category-catalog main .heading button:is(.size,.date),
+  #app.searching main .heading button[data-sort] { display: none; }
+  #app .heading #all { inset: auto; }
+  #app input[type="checkbox"] {
+    appearance: none;
+    position: relative;
+    width: 20px;
+    height: 20px;
+    flex: none;
+    border: 1.5px solid #bac5d6;
+    border-radius: 7px;
+    background: white;
+  }
+  #app input[type="checkbox"]::before {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+  #app input[type="checkbox"]:is(:checked,:indeterminate) {
+    background: var(--blue);
+    border-color: var(--blue);
+  }
+  #app input:is(:checked,:indeterminate)::after {
+    content: "";
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 9px;
+    height: 0;
+    margin: auto;
+    border-bottom: 2px solid white;
+  }
+  #app input[type="checkbox"]:checked::after {
+    height: 5px;
+    border-left: 2px solid white;
+    transform: translateY(-1px) rotate(-45deg);
+  }
+  #app.grid:not(.category-catalog) #list .row > input { position: absolute; }
+  @media (forced-colors: active) {
+    #app input[type="checkbox"] { appearance: auto; }
+  }
+  #app:not(.grid):not(.category-catalog) #list .row {
+    grid-template-columns: 20px minmax(0,1fr) auto;
+    --row-gap: 12px;
+    padding: 0;
+    min-height: 72px;
+  }
+  #app:not(.grid) .rowTools { position: static; }
+  .rowTools button, .category-pin { width: 40px; height: 44px; }
+  #list .row > :is(.date,.size) { display: none; }
+  #list .item { font-size: 15px; gap: 10px; font-weight: 600; }
+  #list .item [data-meta]::after {
+    content: attr(data-meta);
+    display: block;
+    color: var(--soft);
+    font-size: 12px;
+    font-weight: 400;
+    margin-top: 3px;
+  }
+  #app:not(.grid) .item > svg {
+    width: 38px;
+    height: 42px;
+    padding: 7px;
+    border-radius: 12px;
+    background: #f2f5fa;
+  }
+  #app:not(.grid) .item > .folder { background: #edf4ff; }
+  #app:not(.grid) .item > .image { background: #e5f8f2; }
+  #app:not(.grid) .item > .video { background: #f4edff; }
+  #app:not(.grid) .encryption-warning {
+    --warning-size: 18px;
+    inset-inline-start: 24px;
+    top: calc(50% + 14px);
+  }
+  .grid #list { grid-template-columns: repeat(auto-fill, minmax(min(160px, 46%), 1fr)); gap: 10px; }
+  .grid #list .row:not(.category-row) { border-radius: 16px; padding: 6px 12px 0; align-content: space-between; }
+  .grid #list .item { padding-bottom: 0; }
+  .grid .encryption-warning { right: 38px; }
+  #app.category-catalog #list .category-row { grid-template-columns: 20px 40px minmax(0,1fr) auto; padding: 0; gap: 6px; min-height: 62px; }
+  .empty { min-height: 38dvh; text-align: center; }
+  dialog .actions button, .drawerFooter button { min-height: 44px; font-size: 14px; }
+  #details { width: min(100%, 460px); }
+  .drawerFooter { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+}

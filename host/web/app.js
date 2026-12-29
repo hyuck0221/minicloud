@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const selected = new Map();
 const paths = {
+  menu: "M4 6h16M4 12h16M4 18h16",
   star: "M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 18l-5.8 2.9 1.1-6.5-4.7-4.6 6.5-.9Z",
   filter: "M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8ZM13 15h4v4h-4Z",
   close: "M6 6l12 12M18 6 6 18",
@@ -119,8 +120,41 @@ async function request(url, body, signal) {
   }
   return res;
 }
+// Move the existing controls so both layouts share selection, pins and actions.
+const mobile = matchMedia("(max-width: 800px)");
+const sidebar = document.querySelector("aside");
+const brand = sidebar.querySelector(".brand");
+const primaryTabs = [$("home"), $("favorites"), $("recent")];
+const createActions = $("bulk").querySelector(".actions");
+function arrangeNavigation() {
+  $("moreMenu").close();
+  if (mobile.matches) {
+    $("mobileTop").append(brand, createActions);
+    $("mobileTabs").prepend(...primaryTabs);
+    $("moreMenu").append(sidebar);
+  } else {
+    $("app").prepend(sidebar);
+    sidebar.prepend(brand);
+    sidebar.querySelector("nav").prepend(...primaryTabs);
+    $("bulk").append(createActions);
+    leaveMobile();
+  }
+}
+arrangeNavigation();
+mobile.addEventListener("change", arrangeNavigation);
+$("more").onclick = () => $("moreMenu").showModal();
+$("moreMenu").onclick = (event) => {
+  if (event.target === $("moreMenu") && event.clientY < event.target.getBoundingClientRect().top)
+    $("moreMenu").close();
+};
+$("clearSelection").onclick = () => {
+  selected.clear();
+  render();
+};
 function go(p, r = false, k = "", tag = "", state) {
   if (!detail.hidden && !closeDetails()) return;
+  $("moreMenu").close();
+  if (mobile.matches) window.scrollTo(0, 0);
   clearTimeout(timer);
   timer = null;
   selected.clear();
@@ -223,6 +257,12 @@ function bread() {
   $("home").classList.toggle("active", !recent && !kind);
   $("recent").classList.toggle("active", recent);
   $("favorites").classList.toggle("active", kind === "favorites");
+  const moreActive = !!kind && kind !== "favorites";
+  $("more").classList.toggle("active", moreActive);
+  for (const tab of [...primaryTabs, $("more")]) {
+    if (tab.classList.contains("active")) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
   let title =
     kind === "favorites"
       ? "즐겨찾기"
@@ -323,10 +363,12 @@ function row(f, details) {
     icon(f.Dir ? "folder" : !type || type === "document" ? "file" : type),
     name,
   );
+  const timestamp = dateLabel(kind === "trash" ? f.Deleted : f.Modified);
+  name.dataset.meta = timestamp.slice(0, 10) + (f.Dir ? "" : " · " + size(f.Size));
   div.append(
     link,
     node("span", f.Dir ? "—" : size(f.Size), "size"),
-    node("span", dateLabel(kind === "trash" ? f.Deleted : f.Modified), "date"),
+    node("span", timestamp, "date"),
   );
   if (!f.Deleted) rowTools(div, f, details);
   if (f.Deleted) {
@@ -648,7 +690,7 @@ function updateCategoryNav(categories) {
   }
   showCategoryNav();
 }
-const dialog = document.querySelector("dialog");
+const dialog = $("folderDialog");
 $("new").onclick = () => {
   $("name").value = "";
   dialog.showModal();
@@ -672,6 +714,7 @@ $("upload").onclick = () => $("picker").click();
 function syncSelection() {
   const n = selected.size,
     total = items.length;
+  $("app").classList.toggle("selecting", n > 0);
   $("all").checked = n > 0 && n === total;
   $("all").indeterminate = n > 0 && n < total;
   $("all").disabled = !total;

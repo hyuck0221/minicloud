@@ -73,6 +73,10 @@
         </div>
       </aside>
       <main>
+        <div id="mobileTop"></div>
+        <div id="mobileTabs" role="navigation" aria-label="빠른 탐색">
+          <button id="more" aria-haspopup="dialog" aria-controls="moreMenu"><i data-icon="menu"></i>더보기</button>
+        </div>
         <header>
           <label
             ><i data-icon="search"></i
@@ -83,7 +87,7 @@
               aria-label="파일명 검색"
             /><kbd>⌘ K</kbd></label
           >
-          <button id="filterButton" aria-haspopup="dialog" aria-controls="filterDialog"><i data-icon="filter"></i>필터</button>
+          <button id="filterButton" aria-label="필터" aria-haspopup="dialog" aria-controls="filterDialog"><i data-icon="filter"></i>필터</button>
           <button id="exitSearch" hidden>닫기</button>
         </header>
         <div id="searchSummary" hidden>
@@ -124,6 +128,7 @@
             </div>
           </div>
           <div id="bulk">
+            <button id="clearSelection"><i data-icon="close"></i>취소</button>
             <button id="renameCategory" hidden disabled><i data-icon="pencil"></i>이름 변경</button>
             <button id="deleteCategories" class="danger" hidden disabled><i data-icon="trash"></i>카테고리 삭제</button>
             <button id="restore" hidden disabled>
@@ -141,7 +146,7 @@
               <i data-icon="trash"></i>삭제
             </button>
             <div class="actions">
-              <button id="new"><i data-icon="new"></i>새 폴더</button>
+              <button id="new" aria-label="새 폴더"><i data-icon="new"></i>새 폴더</button>
               <button class="primary" id="upload">
                 <i data-icon="up"></i>업로드
               </button>
@@ -264,6 +269,12 @@
         </form>
       </footer>
     </section>
+    <dialog id="moreMenu" aria-labelledby="moreTitle">
+      <div class="title">
+        <h2 id="moreTitle">더보기</h2>
+        <button data-close aria-label="닫기">×</button>
+      </div>
+    </dialog>
     <dialog id="destination">
       <div class="title">
         <h2>복사할 위치</h2>
