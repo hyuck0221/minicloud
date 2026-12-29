@@ -17,8 +17,12 @@ import (
 var assets embed.FS
 
 func fileAPI(s Store, port int, proxyHost string, changes *updates, auth *devices) http.Handler {
+	return webHandler(port, proxyHost, authenticatedFiles(s, changes, auth))
+}
+
+func authenticatedFiles(s Store, changes *updates, auth *devices) http.Handler {
 	routes := fileRoutes(s, changes)
-	return webHandler(port, proxyHost, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "POST" && (r.URL.Path == "/api/device/start" || r.URL.Path == "/api/device/finish") {
 			auth.connect(w, r)
 			return
@@ -46,7 +50,7 @@ func fileAPI(s Store, port int, proxyHost string, changes *updates, auth *device
 			return
 		}
 		routes.ServeHTTP(w, r)
-	}))
+	})
 }
 func webHandler(port int, proxyHost string, next http.Handler) http.Handler {
 	address := loopback(port)
@@ -55,7 +59,10 @@ func webHandler(port int, proxyHost string, next http.Handler) http.Handler {
 		address = "127.0.0.1"
 		localhost = "localhost"
 	}
+	return browserHandler(address, localhost, proxyHost, next)
+}
 
+func browserHandler(address, localhost, httpsHost string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
@@ -63,9 +70,9 @@ func webHandler(port int, proxyHost string, next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("Referrer-Policy", "no-referrer")
 		// Reject arbitrary DNS names even when they resolve to loopback.
-		local := r.Host == address || r.Host == localhost
-		trustedProxy := proxyHost != "" && strings.EqualFold(proxyHost, r.Host)
-		if !local && !trustedProxy {
+		local := address != "" && (r.Host == address || r.Host == localhost)
+		trustedHTTPS := httpsHost != "" && strings.EqualFold(httpsHost, r.Host)
+		if !local && !trustedHTTPS {
 			http.Error(w, "허용되지 않는 호스트입니다.", 403)
 			return
 		}

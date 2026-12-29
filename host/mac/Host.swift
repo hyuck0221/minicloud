@@ -2,10 +2,19 @@ import AppKit
 import SwiftUI
 
 private let defaultPort = 47831
+struct DirectHTTPS: Codable, Equatable {
+  var BindIP = ""
+  var Host = ""
+  var Certificate = ""
+  var Key = ""
+  var Automatic: Bool? = true
+  var automatic: Bool { Automatic == true }
+}
 struct ServerSettings: Codable, Equatable {
   var Path: String
   var Encrypted: Bool
   var Port: Int?
+  var Direct: DirectHTTPS?
   var port: Int { Port ?? defaultPort }
 }
 struct Device: Decodable {
@@ -16,6 +25,8 @@ struct Report: Decodable {
   let Pending, Devices: [Device]?
   let Notice: String?
   let Port, Files: Int?
+  let DirectURL: String?
+  let Trust: BrowserTrust?
   let Warning: String?
   let Path: String?
   let Encrypted: Bool?
@@ -25,6 +36,8 @@ struct Report: Decodable {
 @MainActor final class Host: ObservableObject {
   var url: URL { URL(string: "http://127.0.0.1:\(report?.Port ?? defaultPort)/")! }
   @Published var port = String(defaultPort)
+  @Published var directEnabled = false
+  @Published var direct = DirectHTTPS()
   @Published var editing = false
   @Published var pending = false
   @Published var tab = 0
@@ -44,6 +57,8 @@ struct Report: Decodable {
       port = String(value.port)
       path = value.Path
       encrypted = value.Encrypted
+      directEnabled = value.Direct != nil
+      direct = value.Direct ?? DirectHTTPS()
     }
     editing = false
     validation = ""
@@ -62,7 +77,29 @@ struct Report: Decodable {
       validation = "기존 저장소의 암호화 방식은 바꿀 수 없습니다. 다른 빈 폴더를 선택하세요."
       return nil
     }
-    return ServerSettings(Path: path, Encrypted: encrypted, Port: n)
+    let value = settings(port: n)
+    if let direct = value.Direct {
+      if direct.BindIP.isEmpty {
+        validation = "이 Mac의 네트워크 IP를 선택하거나 입력하세요."
+        return nil
+      }
+      if !direct.automatic && [direct.Host, direct.Certificate, direct.Key].contains(where: \.isEmpty) {
+        validation = "접속 주소를 입력하고 인증서와 개인 키를 선택하세요."
+        return nil
+      }
+    }
+    return value
+  }
+  func settings(port: Int) -> ServerSettings {
+    var https = direct
+    https.BindIP = https.BindIP.trimmingCharacters(in: .whitespacesAndNewlines)
+    https.Host = https.Host.trimmingCharacters(in: .whitespacesAndNewlines)
+    if https.automatic {
+      https.Certificate = ""
+      https.Key = ""
+    }
+    return ServerSettings(
+      Path: path, Encrypted: encrypted, Port: port, Direct: directEnabled ? https : nil)
   }
   func discard() {
     do {
@@ -73,7 +110,8 @@ struct Report: Decodable {
   }
   func stage() {
     guard let next = validate() else { return }
-    if let active, active.Path == path && active.Encrypted == encrypted && active.port == next.port
+    if let active, active.Path == path && active.Encrypted == encrypted
+      && active.port == next.port && active.Direct == next.Direct
     {
       discard()
       return
@@ -131,6 +169,15 @@ struct Report: Decodable {
       path = selected.resolvingSymlinksInPath().path
     }
   }
+  func chooseTLSFile(_ field: WritableKeyPath<DirectHTTPS, String>, _ title: String) {
+    let panel = NSOpenPanel()
+    panel.title = title
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    if panel.runModal() == .OK, let selected = panel.url {
+      direct[keyPath: field] = selected.resolvingSymlinksInPath().path
+    }
+  }
   func decide(_ command: String, _ device: Device) {
     if command == "revoke" {
       let alert = NSAlert()
@@ -180,9 +227,7 @@ struct Report: Decodable {
     p.standardOutput = stdout
     p.standardError = FileHandle.nullDevice
     do {
-      let payload = try JSONSerialization.data(withJSONObject: [
-        "Path": path, "Encrypted": encrypted, "Port": Int(port) ?? defaultPort,
-      ])
+      let payload = try JSONEncoder().encode(settings(port: Int(port) ?? defaultPort))
       try p.run()
       process = p
       input = stdin
@@ -268,6 +313,7 @@ struct Mark: Shape {
 
 struct Home: View {
   @ObservedObject var host: Host
+  @State private var showTrustGuide = false
   private let panel = Color(nsColor: .textBackgroundColor)
   func cell<Content: View>(_ symbol: String, _ title: String, @ViewBuilder value: () -> Content)
     -> some View
@@ -363,9 +409,16 @@ struct Home: View {
       }.padding(.horizontal, 20).frame(height: 87).background(panel)
       HStack(spacing: 12) {
         Image(systemName: "link").foregroundStyle(.secondary)
-        Text(host.url.absoluteString).textSelection(.enabled).font(
-          .system(.body, design: .monospaced))
+        VStack(alignment: .leading, spacing: 5) {
+          Text(host.url.absoluteString)
+          if let remote = state.DirectURL, !remote.isEmpty {
+            Text(remote).accessibilityLabel("직접 HTTPS 주소 \(remote)")
+          }
+        }.textSelection(.enabled).font(.system(.body, design: .monospaced))
         Spacer()
+        if state.Trust != nil {
+          Button("기기 연결 안내…") { showTrustGuide = true }
+        }
         Button("브라우저에서 열기") { NSWorkspace.shared.open(host.url) }.buttonStyle(.borderedProminent)
           .disabled(!host.api || !host.web)
       }.padding(.horizontal, 20).frame(height: 76).background(panel)
@@ -380,6 +433,21 @@ struct Home: View {
       Text(title).fontWeight(.medium).frame(width: 100, alignment: .leading)
       control()
     }.padding(.horizontal, 18).frame(height: 58).background(panel)
+  }
+  var canEditSettings: Bool { !host.configured || host.editing }
+  var automaticTLS: Binding<Bool> {
+    Binding(get: { host.direct.automatic }, set: { host.direct.Automatic = $0 })
+  }
+  func tlsFileField(
+    _ title: String, _ path: String, _ keyPath: WritableKeyPath<DirectHTTPS, String>
+  ) -> some View {
+    field("doc", title) {
+      Text(path.isEmpty ? "파일을 선택하세요" : URL(fileURLWithPath: path).lastPathComponent)
+        .lineLimit(1).truncationMode(.middle).help(path)
+      Spacer()
+      Button("선택…") { host.chooseTLSFile(keyPath, title) }.disabled(!canEditSettings)
+        .accessibilityLabel("\(title) 선택")
+    }
   }
   var fields: some View {
     VStack(spacing: 1) {
@@ -407,6 +475,42 @@ struct Home: View {
         Toggle("호스트 암호화", isOn: $host.encrypted).toggleStyle(.switch).labelsHidden().disabled(
           host.configured && !host.editing)
       }
+      field("network", "직접 HTTPS") {
+        Text(host.directEnabled ? "켜짐" : "꺼짐").foregroundStyle(.secondary)
+        Spacer()
+        Toggle("직접 HTTPS", isOn: $host.directEnabled).toggleStyle(.switch).labelsHidden()
+          .disabled(!canEditSettings)
+      }
+      if host.directEnabled {
+        field("desktopcomputer", "이 Mac의 IP") {
+          TextField("예 192.168.1.20", text: $host.direct.BindIP)
+            .textFieldStyle(.roundedBorder).accessibilityLabel("이 Mac의 IP").disabled(!canEditSettings)
+          let ips = localIPv4Addresses()
+          if !ips.isEmpty && canEditSettings {
+            Menu("선택") {
+              ForEach(ips, id: \.self) { ip in
+                Button(ip) { host.direct.BindIP = ip }
+              }
+            }.fixedSize().accessibilityLabel("이 Mac의 네트워크 IP 선택")
+          }
+        }
+        field("link", "접속 주소") {
+          TextField(host.direct.automatic ? "비워 두면 이 Mac의 IP 사용" : "인증서에 포함된 DNS 이름 또는 IP",
+                    text: $host.direct.Host)
+            .textFieldStyle(.roundedBorder).accessibilityLabel("접속 주소").disabled(!canEditSettings)
+        }
+        field("checkmark.shield", "인증서") {
+          Picker("인증서", selection: automaticTLS) {
+            Text("자동 생성").tag(true)
+            Text("파일 지정").tag(false)
+          }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!canEditSettings)
+          Spacer(minLength: 0)
+        }
+        if !host.direct.automatic {
+          tlsFileField("PEM 인증서", host.direct.Certificate, \.Certificate)
+          tlsFileField("개인 키", host.direct.Key, \.Key)
+        }
+      }
     }.background(Color(nsColor: .separatorColor)).clipShape(RoundedRectangle(cornerRadius: 10))
       .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
   }
@@ -425,7 +529,17 @@ struct Home: View {
           }
         }
       }.frame(height: 28)
-      fields
+      ScrollView {
+        VStack(alignment: .leading, spacing: 12) {
+          fields
+          if host.directEnabled {
+            Text(host.direct.automatic
+              ? "서버를 시작한 뒤 대시보드의 기기 연결 안내에서 신뢰용 인증서를 내보낼 수 있습니다."
+              : "브라우저가 신뢰하는 인증서를 사용하고, 방화벽에서 허용할 기기를 제한하세요.")
+                .foregroundStyle(.secondary)
+          }
+        }
+      }
       if !host.validation.isEmpty {
         Label(host.validation, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
       } else if !host.error.isEmpty {
@@ -445,7 +559,6 @@ struct Home: View {
             : "빈 폴더 또는 기존 minicloud 저장소를 선택하세요. 로그인 없이 파일에 접근할 수 있습니다.\n암호화 설정은 새 업로드에 적용됩니다. 개별 파일은 웹 상세에서 바꿀 수 있습니다."
         ).foregroundStyle(.secondary)
       }
-      Spacer(minLength: 0)
       Divider()
       HStack {
         if host.configured {
@@ -487,6 +600,16 @@ struct Home: View {
           maxWidth: .infinity, maxHeight: .infinity)
       }
     }.padding(26).frame(width: 712, height: 476, alignment: .topLeading).tint(accent)
+      .onChange(of: host.directEnabled) { _, enabled in
+        guard enabled, canEditSettings, host.direct.BindIP.isEmpty else { return }
+        let ips = localIPv4Addresses()
+        if ips.count == 1 { host.direct.BindIP = ips[0] }
+      }
+      .sheet(isPresented: $showTrustGuide) {
+        if let state = host.report, let url = state.DirectURL, let trust = state.Trust {
+          TrustGuide(url: url, trust: trust)
+        }
+      }
   }
 }
 @main @MainActor final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
