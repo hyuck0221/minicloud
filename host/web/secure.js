@@ -2,7 +2,13 @@
 // signed GET at a time, so media and downloads can stream with backpressure.
 const secure = (() => {
   const bytes = (s) => new TextEncoder().encode(s);
-  const encode = (raw) => btoa(String.fromCharCode(...new Uint8Array(raw)));
+  const encode = (raw) => {
+    const data = new Uint8Array(raw);
+    let s = "";
+    for (let i = 0; i < data.length; i += 8192)
+      s += String.fromCharCode(...data.subarray(i, i + 8192));
+    return btoa(s);
+  };
   const decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const cryptoAPI = self.crypto.subtle;
   const signing = { name: "ECDSA", hash: "SHA-256" };
@@ -82,6 +88,61 @@ const secure = (() => {
     };
     return;
   }
+
+  let nativeApp;
+  const nativeReady = navigator.userAgent.endsWith(" MinicloudAndroid/1")
+    ? new Promise((resolve) =>
+        window.addEventListener("message", (event) => {
+          if (event.data !== "minicloud" || !event.ports[0] || nativeApp)
+            return;
+          const port = event.ports[0];
+          const send = (data) => port.postMessage(JSON.stringify(data));
+          let reader;
+          port.onmessage = async ({ data }) => {
+            const m = JSON.parse(data);
+            try {
+              if (m.type === "init") {
+                nativeApp = { key: m.key, send };
+                resolve();
+              } else if (m.type === "qr") {
+                const res = await request(
+                  "/api/device/qr",
+                  bytes(JSON.stringify(m)),
+                );
+                if (!res.ok) throw Error(await res.text());
+                if (m.Action === "inspect")
+                  send({ type: "confirm", ID: m.ID, ...(await res.json()) });
+                else
+                  send({
+                    type: "notice",
+                    text:
+                      m.Action === "approve"
+                        ? "브라우저 연결을 승인했습니다."
+                        : "요청을 거절했습니다.",
+                  });
+              } else if (m.type === "save" || m.type === "next") {
+                if (m.type === "save") {
+                  const res = await request(m.path);
+                  if (!res.ok) throw Error();
+                  reader = res.body.getReader();
+                }
+                const { done, value } = await reader.read();
+                send(
+                  done
+                    ? { type: "end" }
+                    : { type: "chunk", data: encode(value) },
+                );
+              } else if (m.type === "cancel") {
+                await reader?.cancel();
+              }
+            } catch (e) {
+              if (m.type === "qr") send({ type: "notice", text: e.message });
+              else send({ type: "failed" });
+            }
+          };
+        }),
+      )
+    : Promise.resolve();
 
   async function authorize(path, method, range = "") {
     if (!session) throw Error("연결이 종료되었습니다.");
@@ -184,7 +245,8 @@ const secure = (() => {
       el(screen).hidden = screen !== id;
   }
   async function connect(known) {
-    const persist = !!known || el("remember").checked;
+    const approver = nativeApp?.key || "";
+    const persist = !!approver || !!known || el("remember").checked;
     const identity =
       known?.identity ||
       (await cryptoAPI.generateKey(curve, false, ["sign", "verify"]));
@@ -200,6 +262,7 @@ const secure = (() => {
       Public: await pub(identity),
       Ephemeral: await pub(ephemeral),
       Remember: persist,
+      Approver: approver,
     };
     const reply = await (await device("start", hello)).json();
     if (known && known.host !== reply.Host)
@@ -214,6 +277,7 @@ const secure = (() => {
       hello.Public,
       hello.Ephemeral,
       persist,
+      ...(approver ? [approver] : []),
     ].join("\n");
     const host = await cryptoAPI.importKey(
       "raw",
@@ -259,9 +323,21 @@ const secure = (() => {
       ),
     };
     while ((await device("finish", finish)).status === 202) {
-      el("pairTitle").textContent = "Mac에서 연결을 승인하세요";
-      el("pairText").textContent =
-        "minicloud 앱의 연결 기기 탭에서 아래 번호를 확인하세요. 2분 동안 유효합니다.";
+      const qr = el("pairQR");
+      if (!nativeApp && reply.QR && qr.hidden) {
+        const bitmap = await createImageBitmap(
+          new Blob([decode(reply.QR)], { type: "image/png" }),
+        );
+        qr.getContext("2d").drawImage(bitmap, 0, 0);
+        bitmap.close();
+        qr.hidden = false;
+      }
+      el("pairTitle").textContent = nativeApp
+        ? "Mac에서 연결을 승인하세요"
+        : "브라우저 승인";
+      el("pairText").textContent = nativeApp
+        ? "Mac의 연결 기기에서 번호와 권한을 확인하세요. 2분 동안 유효합니다."
+        : "Android 앱에서 QR을 스캔하거나 Mac의 연결 기기에서 승인하세요. 2분 안에 번호를 비교하세요.";
       el("pairCode").textContent = String(code).padStart(6, "0");
       el("pairCode").hidden = false;
       showScreen("pair");
@@ -281,6 +357,7 @@ const secure = (() => {
       ),
     };
     showScreen("app");
+    nativeApp?.send({ type: "ready", approval: !!approver });
   }
   async function worker() {
     if (!cryptoAPI || !navigator.serviceWorker)
@@ -320,7 +397,7 @@ const secure = (() => {
     const failed = (e) => {
       el("pairTitle").textContent = "연결하지 못했습니다";
       el("pairText").textContent = e.message;
-      el("pairCode").hidden = true;
+      el("pairCode").hidden = el("pairQR").hidden = true;
       el("pairOptions").hidden = true;
       el("retryPair").hidden = false;
       showScreen("pair");
@@ -332,13 +409,26 @@ const secure = (() => {
     };
     let timeout;
     const deadline = new Promise((_, reject) => {
-      timeout = setTimeout(() => reject(
-        Error("브라우저의 파일 전송 기능을 시작하지 못했습니다. 다시 시도해 주세요."),
-      ), 10000);
+      timeout = setTimeout(
+        () =>
+          reject(
+            Error(
+              "브라우저의 파일 전송 기능을 시작하지 못했습니다. 다시 시도해 주세요.",
+            ),
+          ),
+        10000,
+      );
     });
-    Promise.race([worker(), deadline])
+    Promise.race([Promise.all([worker(), nativeReady]), deadline])
       .finally(() => clearTimeout(timeout))
       .then(async () => {
+        if (nativeApp) {
+          el("pairTitle").textContent = "이 기기 연결";
+          el("pairText").textContent = nativeApp.key
+            ? "Mac에서 이 기기를 등록하면 잠금 인증으로 다른 브라우저의 QR 로그인을 승인할 수 있습니다."
+            : "파일 관리만 가능합니다. QR 승인을 사용하려면 기기 잠금을 설정하고 다시 등록하세요.";
+          el("remember").parentElement.hidden = !!nativeApp.key;
+        }
         const known = await remember();
         el("forget").hidden = !known;
         if (!known) {
@@ -383,6 +473,11 @@ const secure = (() => {
     request,
     events,
     connected: () => !!session,
+    save(path, name) {
+      if (!nativeApp) return false;
+      nativeApp.send({ type: "download", path, name });
+      return true;
+    },
     url: (path) => prefix + path,
   };
 })();

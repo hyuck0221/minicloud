@@ -131,7 +131,7 @@ async function request(url, body, signal) {
   return res;
 }
 // Move the existing controls so both layouts share selection, pins and actions.
-const mobile = matchMedia("(max-width: 800px)");
+const mobile = matchMedia("(max-width: 900px)");
 const sidebar = document.querySelector("aside");
 const brand = sidebar.querySelector(".brand");
 const primaryTabs = [$("home"), $("favorites"), $("recent")];
@@ -951,8 +951,10 @@ function download(files) {
   if (!files.length) return;
   const q = new URLSearchParams();
   for (const f of files) q.append(single ? "path" : "item", f.Path);
+  const target = (single ? "download" : "archive") + "?" + q;
+  if (secure.save("/api/" + target, single ? files[0].Name : "minicloud.zip")) return;
   const link = node("a", "");
-  link.href = secure.url((single ? "download" : "archive") + "?" + q);
+  link.href = secure.url(target);
   link.click();
 }
 $("download").onclick = () => download([...selected.values()]);
@@ -1362,7 +1364,7 @@ async function previewText(f) {
     }
   }
 }
-const compact = window.matchMedia("(max-width:1239px)");
+const compact = window.matchMedia("(max-width:679px), (min-width:901px) and (max-width:1239px)");
 function setDrawerAccess() {
   const covered = compact.matches && !detail.hidden;
   $("app").inert = covered;
@@ -1756,3 +1758,17 @@ secure.start(() => {
   refresh();
   secure.events(changed, disconnected);
 });
+
+// Android's system Back follows the same dismissal and unsaved-edit rules.
+function androidBack() {
+  const modal = document.querySelector("dialog[open]");
+  if (modal) modal.close();
+  else if (!detail.hidden) closeDetails();
+  else if (selected.size) $("clearSelection").click();
+  else if ($("app").classList.contains("finding") || $("search").value)
+    $("exitSearch").click();
+  else if (path) go(path.split("/").slice(0, -1).join("/"));
+  else if (recent || kind) go("");
+  else return false;
+  return true;
+}

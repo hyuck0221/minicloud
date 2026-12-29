@@ -1,0 +1,15 @@
+plugins { id 'com.android.application' version '9.0.0' }
+android {
+    namespace 'org.minicloud.android'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'org.minicloud.android'
+        minSdk 30
+        targetSdk 36
+        versionCode 1
+        versionName '0.1'
+    }
+}
+dependencies {
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+}

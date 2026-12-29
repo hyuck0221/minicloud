@@ -349,7 +349,7 @@ struct Home: View {
     return ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         Text("연결 요청").font(.headline)
-        Text("직접 요청한 브라우저의 확인 번호가 일치할 때만 승인하세요. 요청은 2분 뒤 만료됩니다.")
+        Text("번호를 비교하세요. QR 승인 권한은 다른 브라우저에 파일 접근을 허용하므로 본인의 Android 앱에만 부여하세요.")
           .foregroundStyle(.secondary)
         if let notice = state.Notice, !notice.isEmpty { Text(notice).foregroundStyle(.red) }
         if requests.isEmpty { Text("대기 중인 요청이 없습니다.").padding(.vertical, 10) }
@@ -364,8 +364,8 @@ struct Home: View {
           }.padding(14).background(panel).cornerRadius(8)
         }
         Divider()
-        Text("승인한 브라우저").font(.headline)
-        if devices.isEmpty { Text("등록된 브라우저가 없습니다.").foregroundStyle(.secondary) }
+        Text("승인한 기기").font(.headline)
+        if devices.isEmpty { Text("등록된 기기가 없습니다.").foregroundStyle(.secondary) }
         ForEach(devices.sorted { $0.ID < $1.ID }, id: \.ID) { item in
           HStack(spacing: 12) {
             Image(systemName: "globe")

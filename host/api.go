@@ -45,7 +45,11 @@ func authenticatedFiles(s Store, changes *updates, auth *devices) http.Handler {
 		}
 		if r.URL.Path != "/api/events" && r.URL.Path != "/api/turn" {
 			out := &encryptedResponse{ResponseWriter: w, ctx: ctx, password: b64.EncodeToString(keys[32:])}
-			routes.ServeHTTP(out, r)
+			if r.Method == "POST" && r.URL.Path == "/api/device/qr" {
+				auth.qr(out, r)
+			} else {
+				routes.ServeHTTP(out, r)
+			}
 			out.finish()
 			return
 		}

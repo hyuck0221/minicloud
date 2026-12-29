@@ -387,7 +387,7 @@ function setupSearch() {
     $("scopePicker").close();
   };
   $("search").onfocus = () => {
-    if (matchMedia("(max-width: 800px)").matches) {
+    if (matchMedia("(max-width: 900px)").matches) {
       $("app").classList.add("finding");
       $("exitSearch").hidden = false;
       window.scrollTo(0, 0);

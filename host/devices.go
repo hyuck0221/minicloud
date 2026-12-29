@@ -21,6 +21,7 @@ import (
 	"time"
 
 	kc "github.com/keybase/go-keychain"
+	"github.com/skip2/go-qrcode"
 )
 
 var b64 = base64.StdEncoding
@@ -30,8 +31,8 @@ const identityService = "org.minicloud.host.signing"
 var deviceError = errors.New("기기 등록 정보 또는 호스트 신원 키를 확인하세요.")
 
 type device struct {
-	ID, Name, Code   string
-	Remember, Online bool
+	ID, Name, Code, Approver string
+	Remember, Online         bool
 }
 type registry struct {
 	Host string
@@ -221,8 +222,8 @@ func shortName(agent string) string {
 }
 func (d *devices) connect(w http.ResponseWriter, r *http.Request) {
 	var msg struct {
-		Public, Ephemeral, ID, Signature string
-		Remember, Reconnect              bool
+		Public, Ephemeral, ID, Signature, Approver string
+		Remember, Reconnect                        bool
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&msg) != nil {
 		http.Error(w, "잘못된 요청입니다.", 400)
@@ -271,6 +272,13 @@ func (d *devices) connect(w http.ResponseWriter, r *http.Request) {
 		id := rand.Text()
 		ephemeral := b64.EncodeToString(key.PublicKey().Bytes())
 		transcript := fmt.Sprintf("minicloud/v1\n%s\n%s\n%s\n%s\n%s\n%t", id, d.registry.Host, ephemeral, msg.Public, msg.Ephemeral, msg.Remember)
+		if msg.Approver != "" {
+			if !msg.Remember || approvalKey(msg.Approver) == nil {
+				http.Error(w, "승인 키 오류", 400)
+				return
+			}
+			transcript += "\n" + msg.Approver
+		}
 		digest := sha256.Sum256([]byte(transcript))
 		hostDigest := sha256.Sum256([]byte("host/" + transcript))
 		a, b, err := ecdsa.Sign(rand.Reader, d.key, hostDigest[:])
@@ -280,13 +288,20 @@ func (d *devices) connect(w http.ResponseWriter, r *http.Request) {
 		}
 		secret, _ := hkdf.Key(sha256.New, shared, digest[:], "minicloud/session/v1", 32)
 		fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(msg.Public)))
-		if _, ok := d.registry.Keys[fingerprint]; msg.Reconnect && !ok {
+		if registered, ok := d.registry.Keys[fingerprint]; (msg.Reconnect && !ok) || (ok && registered.Approver != msg.Approver) {
 			http.Error(w, "등록이 해제되었습니다. 이 브라우저 등록 정보를 지운 뒤 다시 요청하세요.", 403)
 			return
 		}
 		code := fmt.Sprintf("%06d", new(big.Int).Mod(new(big.Int).SetBytes(digest[:]), big.NewInt(1000000)))
-		d.pending[id] = &handshake{device: device{ID: fingerprint, Name: shortName(r.UserAgent()), Remember: msg.Remember, Code: code}, public: pub, digest: digest, secret: secret, expires: time.Now().Add(2 * time.Minute)}
-		reply.Encode(map[string]string{"ID": id, "Host": d.registry.Host, "Ephemeral": ephemeral, "Signature": b64.EncodeToString(append(a.FillBytes(make([]byte, 32)), b.FillBytes(make([]byte, 32))...))})
+		name := shortName(r.UserAgent())
+		var qr []byte
+		if msg.Approver != "" {
+			name = "QR 승인 권한 요청"
+		} else {
+			qr, _ = qrcode.Encode("minicloud:v1:"+id, qrcode.Medium, 222)
+		}
+		d.pending[id] = &handshake{device: device{ID: fingerprint, Name: name, Approver: msg.Approver, Remember: msg.Remember, Code: code}, public: pub, digest: digest, secret: secret, expires: time.Now().Add(2 * time.Minute)}
+		reply.Encode(map[string]string{"ID": id, "QR": b64.EncodeToString(qr), "Host": d.registry.Host, "Ephemeral": ephemeral, "Signature": b64.EncodeToString(append(a.FillBytes(make([]byte, 32)), b.FillBytes(make([]byte, 32))...))})
 		return
 	}
 	p := d.pending[msg.ID]
@@ -303,12 +318,21 @@ func (d *devices) connect(w http.ResponseWriter, r *http.Request) {
 		p.verified = true
 		d.notify()
 	}
-	_, known := d.registry.Keys[p.ID]
+	registered, known := d.registry.Keys[p.ID]
+	if known && registered.Approver != p.Approver {
+		delete(d.pending, msg.ID)
+		http.Error(w, "등록 키 불일치", 403)
+		return
+	}
+
 	if !known && !p.approved {
 		w.WriteHeader(202)
 		return
 	}
 	delete(d.pending, msg.ID)
+	if p.Approver != "" {
+		p.Name = "Android · QR 승인 권한"
+	}
 	if p.Remember && !known {
 		record := p.device
 		record.Code = ""

@@ -523,7 +523,7 @@ header .actions { margin-left: auto; }
   gap: 2px;
   font-size: 13px;
 }
-@media (min-width: 801px) {
+@media (min-width: 901px) {
   #app.selecting .tools { margin-left: 0; }
 }
 #selection {
@@ -1385,7 +1385,7 @@ textarea {
   font-size: 12px;
   white-space: nowrap;
 }
-@media (min-width: 801px) and (max-height: 800px) {
+@media (min-width: 901px) and (max-height: 800px) {
   aside {
     --nav-row: 34px;
   }
@@ -1397,7 +1397,7 @@ textarea {
     padding-block: 12px 5px;
   }
 }
-@media (min-width: 801px) and (max-height: 640px) {
+@media (min-width: 901px) and (max-height: 640px) {
   aside {
     --nav-row: 30px;
   }
@@ -1516,12 +1516,12 @@ mark {background:#ffecaa;color:inherit;border-radius:2px}
   flex-direction: column;
 }
 .grid .encryption-warning { left: 6px; right: auto; top: 44px; }
-@media (hover: hover) and (pointer: fine) and (min-width: 801px) {
+@media (hover: hover) and (pointer: fine) and (min-width: 901px) {
   .grid #list .row:not(:hover,:focus-within,.selected) > input,
   #list .row:not(:hover,:focus-within) .rowTools button[aria-pressed="false"] { opacity: 0; }
 }
 
-@media(min-width:801px) and (max-width:1000px){
+@media(min-width:901px) and (max-width:1000px){
  #app:not(.grid) .row:has(.rowTools) .date {display:none}
  #app:not(.grid) .row:has(.rowTools),#app:not(.grid):not(.category-catalog) .heading {grid-template-columns:16px minmax(0,1fr) 76px 60px;column-gap:8px}
  #app:not(.grid):not(.category-catalog) .heading .date{display:none}
@@ -1565,7 +1565,7 @@ mark {background:#ffecaa;color:inherit;border-radius:2px}
 
 #mobileTop, #mobileTabs, #clearSelection { display: none; }
 
-@media (max-width: 800px) {
+@media (max-width: 900px) {
   :root {
     --pad: clamp(14px, 4.5vw, 28px);
     --dock: calc(68px + env(safe-area-inset-bottom));
@@ -1753,3 +1753,23 @@ mark {background:#ffecaa;color:inherit;border-radius:2px}
   #details { width: min(100%, 460px); }
   .drawerFooter { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
 }
+
+#pairQR { display: block; margin: auto; max-width: 100%; height: auto; }
+
+/* Keep the list usable beside a preview on unfolded phones. */
+@media (min-width: 680px) and (max-width: 900px) {
+  body.inspecting { overflow: auto; --pad: 14px; }
+  body.inspecting #app { margin-right: 50%; }
+  body.inspecting #mobileTabs, body.inspecting #app.selecting #bulk { right: 50%; width: 50%; }
+  body.inspecting #queue { right: calc(50% + 8px); max-width: 46%; }
+  #details { width: 50%; box-shadow: none; }
+  #shade { display: none; }
+}
+.device-card .primary {
+  background: var(--blue);
+  border-radius: 10px;
+  color: white;
+  font-weight: 600;
+  height: 48px;
+}
+.device-card label { display: flex; align-items: center; gap: 8px; }
