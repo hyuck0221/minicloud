@@ -183,6 +183,6 @@ func (q *uploadQueue) receive(w http.ResponseWriter, r *http.Request, s Store, c
 		}
 		return
 	}
-	changes.signal()
+	changes.changed(s, target)
 	w.WriteHeader(201)
 }

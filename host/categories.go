@@ -117,7 +117,7 @@ func (s Store) listCategories(w http.ResponseWriter, r *http.Request, u *updates
 		return
 	}
 	q := r.URL.Query()
-	tag, search := q.Get("tag"), strings.ToLower(q.Get("q"))
+	tag, matches := q.Get("tag"), nameMatcher(q.Get("q"))
 	summaryOnly := q.Get("summary") == "1"
 	summary := make([]categorySummary, 0, len(u.categories))
 	paths := map[string]categoryFile{}
@@ -125,7 +125,7 @@ func (s Store) listCategories(w http.ResponseWriter, r *http.Request, u *updates
 		summary = append(summary, categorySummary{name, len(files)})
 		if !summaryOnly && (tag == "" || name == tag) {
 			for _, file := range files {
-				if strings.Contains(strings.ToLower(file.Name), search) {
+				if matches(file.Name) {
 					paths[file.Path] = file
 				}
 			}

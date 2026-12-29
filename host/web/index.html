@@ -6,6 +6,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>minicloud</title>
     <link rel="stylesheet" href="/style.css" />
+    <script defer src="/search.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -23,6 +24,7 @@
           <button id="home" class="active">
             <i data-icon="folder"></i>내 파일
           </button>
+          <button id="favorites"><i data-icon="star"></i>즐겨찾기</button>
           <button id="recent"><i data-icon="clock"></i>최근 파일</button>
           <div class="group">파일 유형</div>
           <button data-kind="image"><i data-icon="image"></i>이미지</button>
@@ -63,9 +65,19 @@
               id="search"
               placeholder="파일 및 폴더 검색"
               aria-label="파일명 검색"
-            /><kbd>/</kbd></label
+            /><kbd>⌘ K</kbd></label
           >
+          <button id="filterButton" aria-haspopup="dialog" aria-controls="filterDialog"><i data-icon="filter"></i>필터</button>
+          <button id="exitSearch" hidden>닫기</button>
         </header>
+        <div id="searchSummary" hidden>
+          <button id="backResults" hidden>← 검색 결과</button>
+          <span id="searchScope"></span>
+          <select id="order" aria-label="검색 결과 정렬">
+            <option value="Rank">관련도순</option><option value="ModifiedDesc">최신순</option><option value="ModifiedAsc">오래된순</option>
+            <option value="NameAsc">이름 오름차순</option><option value="NameDesc">이름 내림차순</option><option value="SizeDesc">큰 파일순</option><option value="SizeAsc">작은 파일순</option>
+          </select>
+        </div>
         <section>
           <div class="bar">
             <div id="crumbs" aria-label="현재 경로"></div>
@@ -133,6 +145,7 @@
             ><button data-sort="Modified" class="date">수정일</button>
           </div>
           <div id="list"></div>
+          <div id="pager" hidden><button id="prevPage">이전</button><span id="pageLabel" aria-live="polite"></span><button id="nextPage">다음</button></div>
         </section>
       </main>
     </div>
@@ -272,6 +285,59 @@
         <button data-close autofocus>취소</button
         ><button id="yes" class="danger"></button>
       </div>
+    </dialog>
+    <dialog id="filterDialog" aria-labelledby="filterTitle">
+      <form id="filters">
+        <h2 id="filterTitle">검색 필터</h2>
+        <label>검색 범위
+          <select id="scope" aria-label="검색 범위">
+            <option value="">전체 파일</option><option value="tree">현재 폴더와 하위 폴더</option>
+            <option value="direct">현재 폴더만</option><option value="custom" hidden></option><option value="pick">폴더 지정…</option>
+          </select>
+        </label>
+        <label>파일 유형
+          <select id="fileType" aria-label="파일 유형">
+            <option value="">모든 유형</option><option value="folder">폴더</option>
+            <option value="image">이미지</option><option value="document">문서</option>
+            <option value="video">동영상</option><option value="audio">오디오</option><option value="archive">압축파일</option>
+          </select>
+        </label>
+        <label>확장자<input type="text" id="extension" placeholder="예) pdf" maxlength="50"></label>
+        <label>수정일
+          <select id="period" aria-label="수정일">
+            <option value="">모든 수정일</option><option value="1">오늘</option><option value="7">최근 7일</option>
+            <option value="30">최근 30일</option><option value="year">올해</option><option value="custom">기간 지정</option>
+          </select>
+        </label>
+        <div id="dates" hidden>
+          <label>시작일<input type="date" id="fromDate"></label>
+          <label>종료일<input type="date" id="toDate"></label>
+        </div>
+        <fieldset id="sizeRange">
+          <legend>저장 크기</legend>
+          <div class="sizeInputs">
+            <input type="number" min="0" step="any" inputmode="decimal" id="sizeMin"
+              placeholder="최소" aria-label="최소 크기 이상" aria-describedby="sizeHint">
+            <span aria-hidden="true">~</span>
+            <input type="number" min="0" step="any" inputmode="decimal" id="sizeMax"
+              placeholder="최대" aria-label="최대 크기 미만" aria-describedby="sizeHint">
+            <select id="sizeUnit" aria-label="공통 크기 단위">
+              <option>B</option><option>KB</option><option selected>MB</option>
+              <option>GB</option><option>TB</option>
+            </select>
+          </div>
+          <p id="sizeHint" aria-live="polite"></p>
+        </fieldset>
+        <div class="actions">
+          <button type="button" id="clearFilters">해제</button>
+          <button type="button" id="cancelFilters" data-close>취소</button>
+          <button type="submit" id="applyFilters" class="primary">적용</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="scopePicker">
+      <h2>검색할 폴더 선택</h2><p id="pickedPath"></p><div id="scopeFolders"></div>
+      <div class="actions"><button id="cancelScope">취소</button><button class="primary" id="useScope">폴더 선택</button></div>
     </dialog>
   </body>
 </html>

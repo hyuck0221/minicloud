@@ -1,13 +1,16 @@
 const $ = (id) => document.getElementById(id);
 const selected = new Map();
 const paths = {
+  star: "M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 18l-5.8 2.9 1.1-6.5-4.7-4.6 6.5-.9Z",
+  filter: "M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8ZM13 15h4v4h-4Z",
   close: "M6 6l12 12M18 6 6 18",
   pencil: "M4 16 16 4a2.83 2.83 0 0 1 4 4L8 20l-5 1ZM14 6l4 4",
   copy: "M8 8h12v13H8ZM4 16H3V3h12v1",
   restore: "M3 4v6h6M3 10a9 9 0 1 1 2 8",
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
   tag: "M3 4h8l10 10-7 7L3 10V4ZM7 8h.01",
-  warning: "M10.6 4.5a1.6 1.6 0 0 1 2.8 0l7.4 12.8a1.6 1.6 0 0 1-1.4 2.4H4.6a1.6 1.6 0 0 1-1.4-2.4l7.4-12.8ZM12 9v4m0 3v.1",
+  warning:
+    "M10.6 4.5a1.6 1.6 0 0 1 2.8 0l7.4 12.8a1.6 1.6 0 0 1-1.4 2.4H4.6a1.6 1.6 0 0 1-1.4-2.4l7.4-12.8ZM12 9v4m0 3v.1",
   pin: "M15 3l6 6-4 1-4 5v3l-7-7h3l5-4 1-4ZM9 15l-6 6",
   unlink: "M3 4h8l10 10-7 7L3 10V4ZM7 8h.01M11 12l5 5m0-5-5 5",
   image: "M3 3h18v18H3ZM3 17l5-5 4 4 4-5 5 6M15 7h.1",
@@ -47,7 +50,11 @@ const pinKey = "minicloud.categoryPins";
 function readCategoryPins() {
   try {
     const saved = JSON.parse(localStorage.getItem(pinKey));
-    return new Set(Array.isArray(saved) ? saved.filter((tag) => typeof tag === "string") : []);
+    return new Set(
+      Array.isArray(saved)
+        ? saved.filter((tag) => typeof tag === "string")
+        : [],
+    );
   } catch {
     return new Set();
   }
@@ -65,17 +72,25 @@ function showCategoryNav() {
   $("categoryNav").classList.toggle("active", categoryCatalog());
   const nav = $("pinnedCategories");
   const tags = [...categoryPins].filter((tag) => categoryNames?.has(tag));
-  if (tags.length !== nav.children.length || tags.some((tag, i) => nav.children[i].title !== tag)) {
-    nav.replaceChildren(...tags.map((tag) => {
-      const button = node("button", "");
-      button.append(icon("tag"), node("span", tag));
-      button.title = tag;
-      button.onclick = () => go("", false, "categories", tag);
-      return button;
-    }));
+  if (
+    tags.length !== nav.children.length ||
+    tags.some((tag, i) => nav.children[i].title !== tag)
+  ) {
+    nav.replaceChildren(
+      ...tags.map((tag) => {
+        const button = node("button", "");
+        button.append(icon("tag"), node("span", tag));
+        button.title = tag;
+        button.onclick = () => go("", false, "categories", tag);
+        return button;
+      }),
+    );
   }
   for (const button of nav.children)
-    button.classList.toggle("active", kind === "categories" && activeTag === button.title);
+    button.classList.toggle(
+      "active",
+      kind === "categories" && activeTag === button.title,
+    );
 }
 function categoryCatalog() {
   return kind === "categories" && !activeTag;
@@ -93,12 +108,12 @@ function category(name) {
 function fail(e) {
   $("error").textContent = e.message;
 }
-async function request(url, body) {
+async function request(url, body, signal) {
   const res = await fetch(
     "/api/" + url,
     body === undefined
-      ? {}
-      : { method: "POST", headers: { "X-Minicloud": "1" }, body },
+      ? { signal }
+      : { signal, method: "POST", headers: { "X-Minicloud": "1" }, body },
   );
   if (!res.ok) {
     const message = await res.text();
@@ -109,7 +124,7 @@ async function request(url, body) {
   }
   return res;
 }
-function go(p, r = false, k = "", tag = "") {
+function go(p, r = false, k = "", tag = "", state) {
   if (!detail.hidden && !closeDetails()) return;
   clearTimeout(timer);
   timer = null;
@@ -124,7 +139,8 @@ function go(p, r = false, k = "", tag = "") {
   $("app").classList.toggle("category-catalog", catalog);
   $("renameCategory").hidden = $("deleteCategories").hidden = !catalog;
   $("unlinkCategory").hidden = kind !== "categories" || !activeTag;
-  document.querySelector('.heading [data-sort="Name"]').textContent = categoryCatalog() ? "카테고리" : "이름";
+  document.querySelector('.heading [data-sort="Name"]').textContent =
+    categoryCatalog() ? "카테고리" : "이름";
   for (const id of ["download", "copy", "delete", "new", "upload"])
     $(id).hidden = trash || catalog;
   for (const id of ["restore", "purge"]) $(id).hidden = !trash;
@@ -137,7 +153,8 @@ function go(p, r = false, k = "", tag = "") {
   direction = r || trash ? -1 : 1;
   path = p;
   recent = r;
-  $("search").value = "";
+  leaveMobile();
+  resetSearch(state);
   refresh();
 }
 $("trash").onclick = () => go("", false, "trash");
@@ -158,7 +175,10 @@ for (const b of document.querySelectorAll("[data-sort]"))
   b.onclick = () => {
     direction = sort === b.dataset.sort ? -direction : 1;
     sort = b.dataset.sort;
-    render();
+    if (paged) {
+      page = 0;
+      refresh();
+    } else render();
   };
 for (const id of ["tiles", "rows"])
   $(id).onclick = () => {
@@ -168,26 +188,36 @@ for (const id of ["tiles", "rows"])
   };
 document.addEventListener("keydown", (e) => {
   if (
-    e.key === "/" &&
-    !e.metaKey &&
-    !e.ctrlKey &&
+    ((e.key === "/" && !e.metaKey && !e.ctrlKey) ||
+      (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey))) &&
     !document.querySelector("dialog[open]") &&
     !e.target.matches("input,textarea") &&
     detail.hidden
   ) {
     e.preventDefault();
     $("search").focus();
+    $("search").select();
   }
 });
 let timer;
-$("search").oninput = () => {
+$("search").oninput = (e) => {
+  if (!e.isComposing) scheduleSearch();
+};
+$("search").oncompositionend = scheduleSearch;
+function scheduleSearch() {
+  controller?.abort();
+  page = 0;
+  if (kind !== "trash" && kind !== "categories") {
+    sort = $("search").value.trim() ? "Rank" : recent ? "Modified" : "Name";
+    direction = sort === "Name" ? 1 : -1;
+  }
   version++;
   clearTimeout(timer);
   timer = setTimeout(() => {
     timer = null;
     refresh();
   }, 180);
-};
+}
 function node(tag, value, cls = "") {
   const n = document.createElement(tag);
   n.className = cls;
@@ -197,28 +227,43 @@ function node(tag, value, cls = "") {
 function bread() {
   $("home").classList.toggle("active", !recent && !kind);
   $("recent").classList.toggle("active", recent);
-  let title = kind === "trash" ? "휴지통" : kind === "categories" ? "카테고리" : "";
+  $("favorites").classList.toggle("active", kind === "favorites");
+  let title =
+    kind === "favorites"
+      ? "즐겨찾기"
+      : kind === "trash"
+        ? "휴지통"
+        : kind === "categories"
+          ? "카테고리"
+          : "";
   for (const b of document.querySelectorAll("[data-kind]")) {
     b.classList.toggle("active", kind === b.dataset.kind);
     if (kind === b.dataset.kind) title = b.textContent;
   }
   $("new").disabled = !!(recent || kind);
   $("upload").disabled = !!(recent || kind);
-  $("search").placeholder = kind === "categories"
-    ? categoryCatalog() ? "카테고리 이름 검색" : "카테고리에서 파일명 검색"
-    : kind
-      ? title + " 검색"
-      : recent
-        ? "최근 파일 검색"
-        : "파일 및 폴더 검색";
-  $("search").setAttribute("aria-label", categoryCatalog() ? "카테고리 이름 검색" : "파일명 검색");
-  const parts = kind === "categories"
-    ? [title, activeTag || "전체"]
-    : kind
-    ? [title]
-    : recent
-      ? ["최근 파일"]
-      : ["내 파일", ...(path ? path.split("/") : [])];
+  $("search").placeholder =
+    kind === "categories"
+      ? categoryCatalog()
+        ? "카테고리 이름 검색"
+        : "카테고리에서 파일명 검색"
+      : kind
+        ? title + " 검색"
+        : recent
+          ? "전체 파일 검색"
+          : "전체 파일 및 폴더 검색";
+  $("search").setAttribute(
+    "aria-label",
+    categoryCatalog() ? "카테고리 이름 검색" : "파일명 검색",
+  );
+  const parts =
+    kind === "categories"
+      ? [title, activeTag || "전체"]
+      : kind
+        ? [title]
+        : recent
+          ? ["최근 파일"]
+          : ["내 파일", ...(path ? path.split("/") : [])];
   const bar = $("crumbs");
   bar.replaceChildren();
   parts.forEach((name, i) => {
@@ -226,9 +271,10 @@ function bread() {
     if (i === parts.length - 1) bar.append(node("span", name));
     else {
       const b = node("button", name);
-      b.onclick = () => kind === "categories"
-        ? go("", false, "categories")
-        : go(parts.slice(1, i + 1).join("/"));
+      b.onclick = () =>
+        kind === "categories"
+          ? go("", false, "categories")
+          : go(parts.slice(1, i + 1).join("/"));
       bar.append(b);
     }
   });
@@ -255,15 +301,24 @@ function row(f, details) {
     div.classList.add("category-trashed");
     link.disabled = true;
   }
+  if (renderedQuery && !trashedCategoryFile) markMatches(name);
   if (details)
     name.append(
-      node("small", [trashedCategoryFile ? "휴지통 · 내 파일" : "내 파일", ...f.Path.split("/").slice(0, -1)].join(" / ")),
+      node(
+        "small",
+        [
+          trashedCategoryFile ? "휴지통 · 내 파일" : "내 파일",
+          ...f.Path.split("/").slice(0, -1),
+        ].join(" / "),
+      ),
     );
+  if (details && renderedQuery) markMatches(name.querySelector("small"));
   link.title = f.Deleted ? f.Path : f.Name;
   const type = category(f.Name);
   if (f.EncryptionWarning) {
     const warning = node("span", "", "encryption-warning");
-    warning.title = "이 파일은 호스트에 암호화되지 않은 상태로 저장되어 있습니다.";
+    warning.title =
+      "이 파일은 호스트에 암호화되지 않은 상태로 저장되어 있습니다.";
     warning.setAttribute("role", "img");
     warning.setAttribute("aria-label", warning.title);
     warning.append(icon("warning"));
@@ -278,10 +333,11 @@ function row(f, details) {
     node("span", f.Dir ? "—" : size(f.Size), "size"),
     node("span", dateLabel(kind === "trash" ? f.Deleted : f.Modified), "date"),
   );
+  if (!f.Deleted) rowTools(div, f, details);
   if (f.Deleted) {
     link.onclick = () => check.click();
   } else if (f.Dir) {
-    link.onclick = () => go(f.Path);
+    link.onclick = () => visitFolder(f.Path);
     div.ondragover = (e) => {
       if (dragged.length && !insideSelection(dragged, f.Path)) {
         e.preventDefault();
@@ -363,7 +419,12 @@ function categoryRow(item) {
   const open = node("button", "", "item");
   open.append(icon("tag"), node("span", Name));
   open.onclick = () => go("", false, "categories", Name);
-  row.append(check, pin, open, node("span", Count + "개 파일", "category-count"));
+  row.append(
+    check,
+    pin,
+    open,
+    node("span", Count + "개 파일", "category-count"),
+  );
   return row;
 }
 let dragged = [];
@@ -386,49 +447,77 @@ function render() {
       b.dataset.order = direction > 0 ? "asc" : "desc";
     else delete b.dataset.order;
   }
-  items.sort(
-    (a, b) =>
-      Number(b.Dir) - Number(a.Dir) ||
-      direction *
-        (sort === "Name"
-          ? a.Name.localeCompare(b.Name, "ko", { numeric: true })
-          : a[sort] - b[sort]),
-  );
+  if (!paged || (browsing && total <= 50))
+    items.sort(
+      (a, b) =>
+        Number(b.Dir) - Number(a.Dir) ||
+        direction *
+          (sort === "Name"
+            ? a.Name.localeCompare(b.Name, "ko", { numeric: true })
+            : a[sort] - b[sort]),
+    );
   const visible = new Map(items.map((f) => [f.Path, f.Version]));
   for (const [key, item] of selected)
     if (visible.get(key) !== item.Version) selected.delete(key);
   syncSelection();
-  $("count").textContent = (q ? "검색 결과 " : "") + items.length + "개";
+  $("count").textContent =
+    (q ? "검색 결과 " : "") + (paged ? total : items.length) + "개";
   if (!items.length) {
     const empty = node("div", "", "empty");
     empty.append(
-      icon(q ? "search" : kind === "categories" ? "tag" : kind === "document" ? "file" : kind || "folder"),
+      icon(
+        q || (paged && !browsing)
+          ? "search"
+          : kind === "categories"
+            ? "tag"
+            : kind === "document"
+              ? "file"
+              : kind || "folder",
+      ),
       node(
         "strong",
-        q
+        q || (paged && hasFilters())
           ? "검색 결과가 없습니다"
           : kind === "trash"
             ? "휴지통이 비어 있습니다"
             : categoryCatalog()
               ? "등록된 카테고리가 없습니다"
-            : recent || kind
-              ? "표시할 파일이 없습니다"
-              : "폴더가 비어 있습니다",
+              : recent || kind
+                ? "표시할 파일이 없습니다"
+                : "폴더가 비어 있습니다",
       ),
     );
-    if (!q && !recent && !kind)
+    if (paged && (kind || recent || hasFilters())) {
+      const reset = node("button", "전체 파일에서 다시 검색");
+      reset.onclick = () => {
+        const query = $("search").value;
+        go("");
+        $("search").value = query;
+        scheduleSearch();
+        $("search").focus();
+      };
+      empty.append(reset);
+    }
+    if (browsing && !q && !recent && !kind)
       empty.append("여기에 파일을 놓거나 업로드 버튼을 누르세요.");
     $("list").append(empty);
   }
   for (const f of items)
-    $("list").append(categoryCatalog() ? categoryRow(f) : row(f, q || recent || kind));
+    $("list").append(
+      categoryCatalog()
+        ? categoryRow(f)
+        : row(f, !browsing && (paged || q || recent || kind)),
+    );
+  updatePager();
 }
 let storageVersion = 0;
 async function refreshStorage() {
   const v = ++storageVersion;
   try {
-    const { Total, Free } = await (await request("storage")).json();
+    const response = await request("storage");
+    const { Total, Free } = await response.json();
     if (v !== storageVersion) return;
+    loadStars(response.headers.get("X-Storage-ID"));
     const remaining = (Free / Total) * 100;
     $("used").textContent = size(Total - Free).replace(" ", "");
     $("total").textContent = " / " + size(Total).replace(" ", "");
@@ -448,7 +537,10 @@ setInterval(() => {
 let renderedQuery = "";
 async function refresh(live = false) {
   if (live && timer) return;
-  refreshStorage();
+  clearTimeout(timer);
+  timer = null;
+  controller?.abort();
+  controller = new AbortController();
   const v = ++version,
     q = $("search").value.trim();
   if (!live) {
@@ -457,25 +549,41 @@ async function refresh(live = false) {
     bread();
   }
   try {
+    const options = searchOptions(q);
+    $("new").disabled = $("upload").disabled = !!(
+      (options && !options.has("browse")) ||
+      recent ||
+      kind
+    );
     const tagged = kind === "categories";
     const catalog = categoryCatalog();
-    if (!tagged && categoryPins.size) {
+    if (!tagged && categoryPins.size && (live || !categoryNames)) {
       request("categories?summary=1")
         .then((response) => response.json())
-        .then(({ Categories }) => { if (v === version) updateCategoryNav(Categories); })
+        .then(({ Categories }) => {
+          if (v === version) updateCategoryNav(Categories);
+        })
         .catch(() => {});
     }
     const data = await (
-      await request(
-        (tagged ? "categories?" : kind === "trash" ? "trash?" : "files?") +
-          new URLSearchParams({
-            path,
-            q,
-            tag: activeTag,
-            summary: catalog ? "1" : "0",
-            recursive: recent || kind ? "1" : "0",
-          }),
-      )
+      options
+        ? await request(
+            "search?" + options,
+            kind === "favorites" ? JSON.stringify([...favorites]) : undefined,
+            controller.signal,
+          )
+        : await request(
+            (tagged ? "categories?" : kind === "trash" ? "trash?" : "files?") +
+              new URLSearchParams({
+                path,
+                q,
+                tag: activeTag,
+                summary: catalog ? "1" : "0",
+                recursive: recent || kind ? "1" : "0",
+              }),
+            undefined,
+            controller.signal,
+          )
     ).json();
     if (v !== version) return;
     if (tagged) {
@@ -483,28 +591,43 @@ async function refresh(live = false) {
       if (activeTag && !categoryNames.has(activeTag) && detail.hidden)
         return go("", false, "categories");
     }
-    const files = tagged ? data.Files : data;
+    const previousTotal = total;
+    browsing = !!options?.has("browse");
+    paged = !!options;
+    page = data.Page ?? 0;
+    total = data.Total ?? 0;
+    const files = tagged || paged ? data.Files : data;
     $("connection").textContent = "호스트 연결됨";
     renderedQuery = q;
     const next = catalog
-      ? data.Categories.filter(({ Name }) => Name.toLowerCase().includes(q.toLowerCase()))
-          .map((item) => ({ ...item, Dir: false, Path: item.Name, Version: String(item.Count) }))
-      : recent
-      ? files
-          .filter((f) => !f.Dir)
-          .sort((a, b) => b.Modified - a.Modified)
-          .slice(0, 50)
-      : kind && kind !== "trash" && !tagged
-        ? files.filter((f) => !f.Dir && category(f.Name) === kind)
-        : files;
+      ? data.Categories.filter(({ Name }) =>
+          Name.normalize("NFC")
+            .toLowerCase()
+            .includes(q.normalize("NFC").toLowerCase()),
+        ).map((item) => ({
+          ...item,
+          Dir: false,
+          Path: item.Name,
+          Version: String(item.Count),
+        }))
+      : files;
     if (
       live &&
+      previousTotal === total &&
       $("count").textContent !== "불러오는 중…" &&
       $("list").childElementCount &&
       items.length === next.length
     ) {
       const previous = new Map(items.map((f) => [f.Path, f]));
-      if (next.every((f) => previous.get(f.Path)?.Version === f.Version && previous.get(f.Path)?.Deleted === f.Deleted)) return;
+      if (
+        next.every(
+          (f, i) =>
+            (!paged || items[i].Path === f.Path) &&
+            previous.get(f.Path)?.Version === f.Version &&
+            previous.get(f.Path)?.Deleted === f.Deleted,
+        )
+      )
+        return;
     }
     items = next;
     render();
@@ -512,6 +635,7 @@ async function refresh(live = false) {
     if (v === version) {
       $("count").textContent = "";
       fail(e);
+      $("pager").hidden = true;
       items = [];
       selected.clear();
       syncSelection();
@@ -786,7 +910,7 @@ async function folders(p) {
   );
   try {
     const data = await (
-      await request("files?" + new URLSearchParams({ path: p }))
+      await request("files?" + new URLSearchParams({ path: p,folders:"1" }))
     ).json();
     if (version !== destVersion) return;
     dest = p;
@@ -1114,6 +1238,7 @@ encryptionToggle.onclick = () => {
       renderEncryption();
     }
     if (updated && current === file) {
+      preserveStar(file, updated.Version);
       showDetails(updated, opener);
       encryptionToggle.focus({ preventScroll: true });
       await refresh();
@@ -1185,7 +1310,7 @@ editForm.onsubmit = (e) => {
         $("edit").focus();
         return;
       }
-      await request(
+      const response=await request(
         "change",
         JSON.stringify({
           action: text === undefined ? "rename" : "edit",
@@ -1194,6 +1319,7 @@ editForm.onsubmit = (e) => {
           text,
         }),
       );
+      preserveStar(file,response.headers.get("X-File-Version"));
       closeDetails(true);
       await refresh();
     } catch (e) {
@@ -1358,7 +1484,7 @@ $("picker").onchange = (e) => {
 const main = document.querySelector("main");
 window.addEventListener("dragover", (e) => {
   e.preventDefault();
-  if (!dragged.length && !recent && !kind) main.classList.add("dragging");
+  if (!dragged.length && !recent && !kind&&browsing) main.classList.add("dragging");
 });
 window.addEventListener("dragleave", (e) => {
   if (!e.relatedTarget) main.classList.remove("dragging");
@@ -1366,7 +1492,7 @@ window.addEventListener("dragleave", (e) => {
 window.addEventListener("drop", (e) => {
   e.preventDefault();
   main.classList.remove("dragging");
-  if (!recent && !kind && !document.querySelector("dialog[open]"))
+  if (!recent && !kind&&browsing && !document.querySelector("dialog[open]"))
     enqueue([...e.dataTransfer.files], path);
 });
 window.addEventListener("beforeunload", (e) => {
@@ -1388,4 +1514,4 @@ events.onmessage = () => {
 events.onerror = () => {
   $("connection").textContent = "다시 연결 중…";
 };
-refresh();
+setupSearch();refreshStorage();refresh();

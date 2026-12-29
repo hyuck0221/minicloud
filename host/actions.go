@@ -22,6 +22,7 @@ import (
 )
 
 type updates struct {
+	search     searchIndex
 	write      sync.Mutex
 	uploading  string        // protected by write; only the queue head can upload
 	categories categoryIndex // protected by write
@@ -149,7 +150,10 @@ func (s Store) change(w http.ResponseWriter, r *http.Request, u *updates) {
 		if target != f.Path {
 			u.updateCategories(s, f.Path, target)
 		}
-		u.signal()
+		if i, err := s.Lstat(target); err == nil {
+			w.Header().Set("X-File-Version", revision(i))
+		}
+		u.changed(s, f.Path, target)
 		w.WriteHeader(204)
 		return
 	case "rename":
@@ -159,7 +163,16 @@ func (s Store) change(w http.ResponseWriter, r *http.Request, u *updates) {
 		}
 	case "restore", "purge":
 		err := s.trashAction(op, u)
-		u.signal()
+		if err != nil {
+			u.search.invalidate()
+			u.signal()
+		} else {
+			var paths []string
+			for _, f := range op.Files {
+				paths = append(paths, f.Path)
+			}
+			u.changed(s, paths...)
+		}
 		if err != nil {
 			http.Error(w, err.Error(), 409)
 			return
@@ -225,7 +238,11 @@ func (s Store) change(w http.ResponseWriter, r *http.Request, u *updates) {
 			http.Error(w, "휴지통에 기록할 수 없습니다. 저장 공간과 권한을 확인하세요.", 409)
 			return
 		}
-		u.signal()
+		var paths []string
+		for _, f := range items {
+			paths = append(paths, f.Path)
+		}
+		u.changed(s, paths...)
 		w.WriteHeader(204)
 		return
 	}
@@ -233,7 +250,7 @@ func (s Store) change(w http.ResponseWriter, r *http.Request, u *updates) {
 	defer func() {
 		if len(changedPaths) != 0 {
 			u.updateCategories(s, changedPaths...)
-			u.signal()
+			u.changed(s, changedPaths...)
 		}
 	}()
 	for i, f := range items {

@@ -16,6 +16,9 @@ import (
 var assets embed.FS
 
 func handler(s Store, port int, proxyHost string) http.Handler {
+	return serveFiles(s, port, proxyHost, &updates{next: make(chan struct{})})
+}
+func serveFiles(s Store, port int, proxyHost string, changes *updates) http.Handler {
 	address := loopback(port)
 	localhost := "localhost:" + strconv.Itoa(port)
 	if port == 80 {
@@ -23,7 +26,7 @@ func handler(s Store, port int, proxyHost string) http.Handler {
 		localhost = "localhost"
 	}
 	queue := new(uploadQueue)
-	changes := &updates{next: make(chan struct{})}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
@@ -54,7 +57,7 @@ func handler(s Store, port int, proxyHost string) http.Handler {
 			case "/api/health":
 				io.WriteString(w, "minicloud-ok")
 				return
-			case "/", "/app.js", "/style.css", "/favicon.svg":
+			case "/", "/app.js", "/search.js", "/style.css", "/favicon.svg":
 				name := r.URL.Path
 				if name == "/" {
 					name = "/index.html"
@@ -75,13 +78,14 @@ func handler(s Store, port int, proxyHost string) http.Handler {
 		action := r.Method + " " + r.URL.Path
 		switch action {
 		case "GET /api/storage":
+			h.Set("X-Storage-ID", s.storageID)
 			s.storage(w)
 			return
 		case "GET /api/trash":
 			items := []deletedItem{}
-			search := strings.ToLower(q.Get("q"))
+			matches := nameMatcher(q.Get("q"))
 			for _, f := range s.index() {
-				if strings.Contains(strings.ToLower(f.Name), search) {
+				if matches(f.Name) {
 					if !f.Dir && f.Encrypted == nil {
 						if encrypted, err := s.fileEncryption(f.Path); err == nil {
 							f.Encrypted, f.EncryptionWarning = &encrypted, s.defaultEncrypted && !encrypted
@@ -132,11 +136,14 @@ func handler(s Store, port int, proxyHost string) http.Handler {
 			return
 		}
 		switch action {
+		case "GET /api/search", "POST /api/search":
+			changes.search.respond(s, w, r, p)
+			return
 		case "GET /api/files":
-			search := strings.ToLower(q.Get("q"))
+			matches := nameMatcher(q.Get("q"))
 			items := []Entry{}
-			e := s.walk(p, search != "" || q.Get("recursive") == "1", func(n string, i fs.FileInfo) {
-				if strings.Contains(strings.ToLower(i.Name()), search) {
+			e := s.walkContext(r.Context(), p, q.Get("q") != "" || q.Get("recursive") == "1", func(n string, i fs.FileInfo) {
+				if (q.Get("folders") != "1" || i.IsDir()) && matches(i.Name()) {
 					items = append(items, s.entry(n, i))
 				}
 			})
@@ -163,7 +170,7 @@ func handler(s Store, port int, proxyHost string) http.Handler {
 				http.Error(w, "폴더를 만들 수 없습니다. 휴지통을 포함한 이름 중복과 권한을 확인하세요.", 409)
 				return
 			}
-			changes.signal()
+			changes.changed(s, n)
 			w.WriteHeader(201)
 		case "GET /api/preview", "GET /api/download":
 			f, e := s.Open(p)

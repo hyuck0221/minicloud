@@ -77,7 +77,7 @@ func (s Store) changeEncryption(w http.ResponseWriter, r *http.Request, u *updat
 			http.Error(w, "암호화 설정을 저장할 수 없습니다. Keychain과 저장 공간을 확인하세요.", 500)
 			return
 		}
-		u.signal()
+		u.changed(s, op.Path)
 		info, err = s.Lstat(op.Path)
 		if err != nil {
 			http.Error(w, stale.Error(), 409)

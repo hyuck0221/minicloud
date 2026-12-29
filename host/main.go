@@ -43,6 +43,7 @@ type Setup struct {
 	Encrypted bool
 }
 type Store struct {
+	storageID string
 	*os.Root
 	key              *age.X25519Identity
 	defaultEncrypted bool
@@ -239,7 +240,7 @@ func openStore(c Config, fresh bool) (Config, Store, error) {
 		data.Close()
 		return c, Store{}, storageError
 	}
-	store := Store{Root: data, key: k, defaultEncrypted: c.Encrypted, lock: lock, trash: new(trashStore)}
+	store := Store{Root: data, storageID: c.ID, key: k, defaultEncrypted: c.Encrypted, lock: lock, trash: new(trashStore)}
 	if store.loadTrash() != nil {
 		data.Close()
 		return c, Store{}, errors.New("휴지통 인덱스를 읽을 수 없습니다. 저장소와 백업을 확인하세요.")
@@ -347,12 +348,16 @@ func run() error {
 	}
 	defer a.close()
 	c, store, l := a.Config, a.store, a.listener
+	changes := &updates{next: make(chan struct{})}
 	go func() { io.Copy(io.Discard, os.Stdin); l.Close() }()
 	go func() {
 		for {
 			var st syscall.Statfs_t
 			if syscall.Statfs(c.Path, &st) == nil {
-				used, count, err := store.usage()
+				used, count, changed, err := changes.search.reconcile(store)
+				if changed {
+					changes.signal()
+				}
 				if err == nil {
 					json.NewEncoder(os.Stdout).Encode(map[string]any{"Files": count, "Port": c.Port, "Warning": a.warning, "Path": c.Path, "Encrypted": c.Encrypted, "Used": used, "Total": st.Blocks * uint64(st.Bsize), "Free": st.Bavail * uint64(st.Bsize)})
 				} else {
@@ -364,7 +369,7 @@ func run() error {
 			time.Sleep(5 * time.Second)
 		}
 	}()
-	srv := http.Server{Handler: handler(store, c.Port, os.Getenv("MINICLOUD_PROXY_HOST")), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
+	srv := http.Server{Handler: serveFiles(store, c.Port, os.Getenv("MINICLOUD_PROXY_HOST"), changes), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
 	srv.Serve(l)
 	return nil
 }

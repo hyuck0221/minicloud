@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -66,9 +67,15 @@ func (s Store) check(p string, file bool) bool {
 	return !file
 }
 func (s Store) walk(p string, recursive bool, visit func(string, fs.FileInfo)) error {
+	return s.walkContext(context.Background(), p, recursive, visit)
+}
+func (s Store) walkContext(ctx context.Context, p string, recursive bool, visit func(string, fs.FileInfo)) error {
 	return fs.WalkDir(s.FS(), path.Clean(p), func(n string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if n == path.Clean(p) {
 			return nil
@@ -96,18 +103,6 @@ func (s Store) walk(p string, recursive bool, visit func(string, fs.FileInfo)) e
 		}
 		return nil
 	})
-}
-func (s Store) usage() (int64, int, error) {
-	count := 0
-	var size int64
-	s.trash = nil // Physical usage includes items in the trash.
-	e := s.walk("", true, func(_ string, i fs.FileInfo) {
-		if !i.IsDir() {
-			count++
-			size += i.Size()
-		}
-	})
-	return size, count, e
 }
 
 // Both names are in the same directory. Publish atomically without replacing an existing item.
