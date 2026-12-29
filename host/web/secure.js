@@ -41,7 +41,10 @@ const secure = (() => {
     importScripts("/age.js");
     self.oninstall = (event) => event.waitUntil(self.skipWaiting());
     self.onactivate = (event) => event.waitUntil(self.clients.claim());
-    self.onmessage = (event) => event.ports[0]?.postMessage(event.source.id);
+    self.onmessage = (event) => {
+      if (event.data === "claim") event.waitUntil(self.clients.claim());
+      if (event.data === "id") event.ports[0]?.postMessage(event.source.id);
+    };
     self.onfetch = (event) => {
       const url = new URL(event.request.url);
       if (
@@ -176,6 +179,10 @@ const secure = (() => {
     if (!res.ok) throw Error(await res.text());
     return res;
   }
+  function showScreen(id) {
+    for (const screen of ["connecting", "pair", "app"])
+      el(screen).hidden = screen !== id;
+  }
   async function connect(known) {
     const persist = !!known || el("remember").checked;
     const identity =
@@ -257,6 +264,7 @@ const secure = (() => {
         "minicloud 앱의 연결 기기 탭에서 아래 번호를 확인하세요. 2분 동안 유효합니다.";
       el("pairCode").textContent = String(code).padStart(6, "0");
       el("pairCode").hidden = false;
+      showScreen("pair");
       await new Promise((r) => setTimeout(r, 1000));
     }
     if (!known && persist) await remember({ identity, host: reply.Host });
@@ -272,19 +280,21 @@ const secure = (() => {
         ["sign"],
       ),
     };
-    el("pair").hidden = true;
-    el("app").hidden = false;
+    showScreen("app");
   }
   async function worker() {
     if (!cryptoAPI || !navigator.serviceWorker)
       throw Error("로컬 주소 또는 신뢰할 수 있는 HTTPS 주소로 접속하세요.");
     const sw = navigator.serviceWorker;
     await sw.register("/secure.js");
-    await sw.ready;
-    if (!sw.controller)
-      await new Promise((resolve) =>
-        sw.addEventListener("controllerchange", resolve, { once: true }),
-      );
+    const registration = await sw.ready;
+    // Force reload bypasses an active worker without firing activate again.
+    if (!sw.controller) {
+      await new Promise((resolve) => {
+        sw.addEventListener("controllerchange", resolve, { once: true });
+        registration.active.postMessage("claim");
+      });
+    }
     proof = crypto.randomUUID();
     sw.onmessage = async (event) => {
       const { token, path, range } = event.data;
@@ -303,31 +313,47 @@ const secure = (() => {
     prefix = "/stream/" + id + "/" + proof + "/";
   }
   function start(ready) {
+    // A fast reconnect should paint only the file browser.
+    const loading = setTimeout(() => {
+      if (el("pair").hidden && el("app").hidden) showScreen("connecting");
+    }, 350);
     const failed = (e) => {
       el("pairTitle").textContent = "연결하지 못했습니다";
       el("pairText").textContent = e.message;
       el("pairCode").hidden = true;
       el("pairOptions").hidden = true;
       el("retryPair").hidden = false;
+      showScreen("pair");
     };
     el("retryPair").onclick = () => location.reload();
     el("forget").onclick = async () => {
       await remember(null);
       location.reload();
     };
-    worker()
+    let timeout;
+    const deadline = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(
+        Error("브라우저의 파일 전송 기능을 시작하지 못했습니다. 다시 시도해 주세요."),
+      ), 10000);
+    });
+    Promise.race([worker(), deadline])
+      .finally(() => clearTimeout(timeout))
       .then(async () => {
-        const known = await remember().catch(() => null);
+        const known = await remember();
         el("forget").hidden = !known;
         if (!known) {
+          clearTimeout(loading);
           el("pairOptions").hidden = false;
+          showScreen("pair");
           await new Promise((resolve) => (el("pairButton").onclick = resolve));
           el("pairOptions").hidden = true;
+          showScreen("connecting");
         }
         await connect(known);
         ready();
       })
-      .catch(failed);
+      .catch(failed)
+      .finally(() => clearTimeout(loading));
   }
   async function events(changed, lost) {
     while (session) {

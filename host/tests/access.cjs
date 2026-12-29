@@ -47,6 +47,29 @@ async function run() {
     await page.check("#remember");
     await require("./approve.cjs")(page);
     await page.locator("#connection").getByText("호스트 연결됨").waitFor();
+    // A force reload can bypass the active worker even on a remembered device.
+    await page.addInitScript(() => {
+      window.pairShown = false;
+      new MutationObserver(() => {
+        if (document.getElementById("pair")?.hidden === false)
+          window.pairShown = true;
+      }).observe(document, {
+        childList: true,
+        subtree: true,
+        attributeFilter: ["hidden"],
+      });
+    });
+    const cdp = await page.context().newCDPSession(page);
+    for (const ignoreCache of [false, true]) {
+      await Promise.all([
+        page.waitForEvent("load"),
+        cdp.send("Page.reload", { ignoreCache }),
+      ]);
+      await page.locator("#app").waitFor();
+      assert.equal(await page.evaluate(() => window.pairShown), false);
+      assert(await page.locator("#connecting").isHidden());
+      assert(await page.evaluate(() => !!navigator.serviceWorker.controller));
+    }
     const upload = page.waitForRequest((r) => r.url().includes("/api/upload?"));
     const marker = Buffer.from(
       "minicloud private upload body sample".repeat(2000),

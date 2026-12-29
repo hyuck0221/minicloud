@@ -106,8 +106,18 @@ const categories = {
 function category(name) {
   return Object.keys(categories).find((k) => categories[k].test(name));
 }
-function fail(e) {
+let noticeTimer;
+function dismissError() {
+  clearTimeout(noticeTimer);
+  $("notice").hidden = true;
+  $("error").textContent = "";
+}
+$("dismissError").onclick = dismissError;
+function fail(e, persistent = false) {
+  dismissError();
+  $("notice").hidden = false;
   $("error").textContent = e.message;
+  if (!persistent) noticeTimer = setTimeout(dismissError, 7000);
 }
 async function request(url, body, signal) {
   const res = await secure.request("/api/"+url, body, signal);
@@ -125,7 +135,8 @@ const mobile = matchMedia("(max-width: 800px)");
 const sidebar = document.querySelector("aside");
 const brand = sidebar.querySelector(".brand");
 const primaryTabs = [$("home"), $("favorites"), $("recent")];
-const createActions = $("bulk").querySelector(".actions");
+const header = document.querySelector("main header");
+const createActions = header.querySelector(".actions");
 function arrangeNavigation() {
   $("moreMenu").close();
   if (mobile.matches) {
@@ -136,7 +147,7 @@ function arrangeNavigation() {
     $("app").prepend(sidebar);
     sidebar.prepend(brand);
     sidebar.querySelector("nav").prepend(...primaryTabs);
-    $("bulk").append(createActions);
+    header.append(createActions);
     leaveMobile();
   }
 }
@@ -312,6 +323,12 @@ function bread() {
           : go(parts.slice(1, i + 1).join("/"));
       bar.append(b);
     }
+    if (!recent && !kind) {
+      dropFolders.set(bar.lastElementChild, {
+        Name: name,
+        Path: parts.slice(1, i + 1).join("/"),
+      });
+    }
   });
 }
 function size(n) {
@@ -325,6 +342,36 @@ function size(n) {
     " " +
     ["B", "KB", "MB", "GB", "TB"][i]
   );
+}
+// File glyphs stay legible at list size and scale with the grid.
+function fileGlyph(file) {
+  if (file.Dir) {
+    const folder = icon("folder");
+    folder.innerHTML = `
+      <path fill="#438ade" d="M1 5q0-2 2-2h6l2 2h10q2 0 2 2v12H1Z"/>
+      <path fill="#e2f2ff" d="M2 7h20v4H2z"/>
+      <rect fill="#72b5f6" x="1" y="8" width="22" height="13" rx="2"/>`;
+    return folder;
+  }
+  const type = category(file.Name);
+  const glyph = icon("file");
+  const extension = file.Name.match(/\.([a-z0-9]{1,4})$/i)?.[1].toUpperCase();
+  if (!extension) return glyph;
+  glyph.innerHTML = `
+    <path fill="white" stroke="#aab2be" stroke-width=".85" d="M4 1h10l6 6v16H4Z"/>
+    <path fill="#d5dbe2" stroke="none" d="M14 1v6h6Z"/>
+    <rect x="1" y="10" width="22" height="10" rx="1" stroke="none" fill="currentColor"/>
+    <text x="12" y="17.2" text-anchor="middle" fill="white" stroke="none"
+          font-size="6.5" font-weight="700"></text>`;
+  const label = glyph.lastElementChild;
+  label.textContent = extension;
+  if (extension.length === 4) {
+    label.setAttribute("textLength", "18");
+    label.setAttribute("lengthAdjust", "spacingAndGlyphs");
+  }
+  glyph.dataset.type = type || "other";
+  glyph.dataset.extension = extension;
+  return glyph;
 }
 function row(f, details) {
   const div = node("div", "", "row");
@@ -349,7 +396,6 @@ function row(f, details) {
     );
   if (details && renderedQuery) markMatches(name.querySelector("small"));
   link.title = f.Deleted ? f.Path : f.Name;
-  const type = category(f.Name);
   if (f.EncryptionWarning) {
     const warning = node("span", "", "encryption-warning");
     warning.title =
@@ -359,10 +405,7 @@ function row(f, details) {
     warning.append(icon("warning"));
     link.append(warning);
   }
-  link.append(
-    icon(f.Dir ? "folder" : !type || type === "document" ? "file" : type),
-    name,
-  );
+  link.append(fileGlyph(f), name);
   const timestamp = dateLabel(kind === "trash" ? f.Deleted : f.Modified);
   name.dataset.meta = timestamp.slice(0, 10) + (f.Dir ? "" : " · " + size(f.Size));
   div.append(
@@ -375,23 +418,7 @@ function row(f, details) {
     link.onclick = () => check.click();
   } else if (f.Dir) {
     link.onclick = () => visitFolder(f.Path);
-    div.ondragover = (e) => {
-      if (dragged.length && !insideSelection(dragged, f.Path)) {
-        e.preventDefault();
-        div.classList.add("target");
-      }
-    };
-    div.ondragleave = (e) => {
-      if (!div.contains(e.relatedTarget)) div.classList.remove("target");
-    };
-    div.ondrop = (e) => {
-      if (!dragged.length) return;
-      e.preventDefault();
-      e.stopPropagation();
-      div.classList.remove("target");
-      change("move", dragged, f.Path).catch(fail);
-      dragged = [];
-    };
+    dropFolders.set(div, f);
   } else {
     link.onclick = () => showDetails(f, link);
     div.classList.toggle("inspected", current?.Path === f.Path);
@@ -409,17 +436,13 @@ function row(f, details) {
   };
   div.prepend(check);
   if (f.Deleted) return div;
-  div.draggable = true;
-  div.ondragstart = (e) => {
-    dragged = selected.has(f.Path) ? [...selected.values()] : [f];
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("application/x-minicloud", "move");
-  };
-  div.ondragend = () => {
-    dragged = [];
-    document
-      .querySelectorAll(".target")
-      .forEach((el) => el.classList.remove("target"));
+  div.classList.add("movable");
+  div.onpointerdown = (event) => {
+    if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch") return;
+    if (event.target.closest("input, .rowTools")) return;
+    movePointer = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, row: div, file: f,
+    };
   };
   return div;
 }
@@ -464,7 +487,180 @@ function categoryRow(item) {
   );
   return row;
 }
+const dropFolders = new WeakMap();
+const preview = $("dragPreview");
 let dragged = [];
+let targetRow = null;
+let openFolderTimer;
+const hoverDelay = 2000;
+
+// Internal moves use pointer capture. Native drag images are drawn outside
+// the page by some browsers, even when setDragImage uses a blank canvas.
+const fileList = $("list");
+let movePointer = null;
+let scrollFrame = 0;
+fileList.ondragstart = (event) => event.preventDefault();
+
+function beginMove() {
+  const { file, row, id } = movePointer;
+  dismissError();
+  dragged = selected.has(file.Path) ? [...selected.values()] : [file];
+  if (dragged.some((item) => item.Deleted)) {
+    endMove();
+    return fail(Error("휴지통에 있는 파일은 복원한 뒤 옮길 수 있습니다."));
+  }
+  fileList.setPointerCapture(id);
+  fileList.classList.add("movingFiles");
+  $("dragIcon").replaceChildren(fileGlyph(file));
+  $("dragName").textContent = file.Name;
+  $("dragCount").hidden = dragged.length === 1;
+  $("dragCount").textContent = dragged.length;
+  $("dragHint").textContent = "폴더에 놓아 이동";
+  if (selected.has(file.Path)) {
+    for (const row of $("list").querySelectorAll(".selected"))
+      row.classList.add("moving");
+  } else row.classList.add("moving");
+}
+
+function folderAt(x, y) {
+  const hit = document.elementFromPoint(x, y);
+  const current = $("crumbs").lastElementChild;
+  // Opening a folder can put a different row under a stationary pointer.
+  // Keep the opened folder as the destination until the user moves away.
+  const anchor = movePointer.anchor;
+  if (anchor && Math.hypot(x - anchor.x, y - anchor.y) < 6) return current;
+  movePointer.anchor = null;
+  const target = hit?.closest("#crumbs > *, #list .row");
+  if (dropFolders.has(target) && (target !== current || movePointer.navigated))
+    return target;
+  if (movePointer.navigated && hit?.closest("#list, .heading, #crumbs"))
+    return current;
+  return null;
+}
+
+function openDragFolder(target, folder) {
+  if (!movePointer || !target.isConnected || target !== targetRow) return;
+  const { x, y } = movePointer;
+  if (folderAt(x, y) !== target) return;
+  highlightFolder(null);
+  movePointer.navigated = true;
+  movePointer.anchor = { x, y };
+  visitFolder(folder.Path);
+  highlightFolder($("crumbs").lastElementChild);
+}
+
+function trackMove() {
+  scrollFrame = 0;
+  const { x, y } = movePointer;
+  const edge = 48;
+  const dy = y < edge ? y - edge : Math.max(0, y - innerHeight + edge);
+  if (dy && x >= 0 && x < innerWidth && y >= 0 && y < innerHeight) {
+    const before = scrollY;
+    window.scrollBy(0, Math.sign(dy) * Math.ceil(Math.abs(dy) / 4));
+    if (scrollY !== before) scrollFrame = requestAnimationFrame(trackMove);
+  }
+  highlightFolder(folderAt(x, y));
+  positionPreview(x, y);
+}
+
+window.addEventListener("pointermove", (event) => {
+  if (event.pointerId !== movePointer?.id) return;
+  if (!(event.buttons & 1)) return endMove();
+  const { x, y } = movePointer;
+  if (!dragged.length) {
+    if (Math.hypot(event.clientX - x, event.clientY - y) < 5) return;
+    beginMove();
+    if (!movePointer) return;
+  }
+  movePointer.x = event.clientX;
+  movePointer.y = event.clientY;
+  if (!scrollFrame) scrollFrame = requestAnimationFrame(trackMove);
+});
+window.addEventListener("pointerup", (event) => {
+  if (event.pointerId !== movePointer?.id) return;
+  if (!dragged.length) {
+    movePointer = null;
+    return;
+  }
+  const row = folderAt(event.clientX, event.clientY);
+  dropMove(dropFolders.get(row)).catch(fail);
+});
+function cancelPointer(event) {
+  if (event.pointerId === movePointer?.id) endMove();
+}
+window.addEventListener("pointercancel", cancelPointer);
+fileList.addEventListener("lostpointercapture", cancelPointer);
+window.addEventListener("blur", () => {
+  if (movePointer) endMove();
+});
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && movePointer) {
+    event.stopPropagation();
+    endMove();
+  }
+}, true);
+
+function positionPreview(clientX, clientY) {
+  preview.hidden = false;
+  const x = Math.max(
+    6,
+    Math.min(clientX + 16, innerWidth - preview.offsetWidth - 6),
+  );
+  const y = clientY + preview.offsetHeight + 20 > innerHeight
+    ? clientY - preview.offsetHeight - 12
+    : clientY + 14;
+  preview.style.transform = `translate3d(${x}px, ${Math.max(0, y)}px, 0)`;
+}
+
+function highlightFolder(row) {
+  if (row === targetRow) return;
+  clearTimeout(openFolderTimer);
+  targetRow?.classList.remove("target", "blocked", "opening");
+  targetRow = row;
+  const folder = dropFolders.get(row);
+  const blocked = folder && insideSelection(dragged, folder.Path);
+  preview.classList.toggle("blocked", !!blocked);
+  $("dragHint").textContent = !folder
+    ? "폴더에 놓아 이동"
+    : blocked
+      ? "자기 자신이나 하위 폴더로 이동할 수 없습니다"
+      : "→ " + folder.Name + " 폴더로 이동";
+  if (!folder) return;
+  row.classList.add(blocked ? "blocked" : "target");
+  if (!blocked && row !== $("crumbs").lastElementChild) {
+    row.classList.add("opening");
+    openFolderTimer = setTimeout(() => openDragFolder(row, folder), hoverDelay);
+  }
+}
+
+function endMove() {
+  cancelAnimationFrame(scrollFrame);
+  scrollFrame = 0;
+  const id = movePointer?.id;
+  movePointer = null;
+  if (id !== undefined && fileList.hasPointerCapture(id))
+    fileList.releasePointerCapture(id);
+  fileList.classList.remove("movingFiles");
+  dragged = [];
+  highlightFolder(null);
+  preview.hidden = true;
+  for (const row of $("list").querySelectorAll(".moving"))
+    row.classList.remove("moving");
+}
+
+async function dropMove(folder) {
+  const files = dragged;
+  endMove();
+  if (!folder) return;
+  if (files.every((file) => file.Path.split("/").slice(0, -1).join("/") === folder.Path))
+    return;
+  await change("move", files, folder.Path);
+  const destination = [...$("list").children].find(
+    (row) => dropFolders.get(row)?.Path === folder.Path,
+  );
+  destination?.classList.add("received");
+}
+
 function dateLabel(ms) {
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, "0");
@@ -478,6 +674,7 @@ function dateLabel(ms) {
 }
 function render() {
   const q = renderedQuery;
+  if (movePointer && !movePointer.navigated) endMove();
   $("list").replaceChildren();
   for (const b of document.querySelectorAll("[data-sort]")) {
     if (b.dataset.sort === sort)
@@ -581,7 +778,7 @@ async function refresh(live = false) {
   const v = ++version,
     q = $("search").value.trim();
   if (!live) {
-    $("error").textContent = "";
+    dismissError();
     $("count").textContent = "불러오는 중…";
     bread();
   }
@@ -671,7 +868,7 @@ async function refresh(live = false) {
   } catch (e) {
     if (v === version) {
       $("count").textContent = "";
-      fail(e);
+      fail(e, true);
       $("pager").hidden = true;
       items = [];
       selected.clear();
@@ -909,8 +1106,9 @@ function removeFiles(files) {
 function dialogError(e) {
   const out =
     document.querySelector("dialog[open] output") ||
-    (!detail.hidden ? detail.querySelector("output") : $("error"));
-  out.textContent = e.message;
+    (!detail.hidden && detail.querySelector("output"));
+  if (out) out.textContent = e.message;
+  else fail(e);
 }
 $("restore").onclick = () =>
   change("restore", [...selected.values()]).catch(fail);
@@ -1521,7 +1719,8 @@ $("picker").onchange = (e) => {
 const main = document.querySelector("main");
 window.addEventListener("dragover", (e) => {
   e.preventDefault();
-  if (!dragged.length && !recent && !kind&&browsing) main.classList.add("dragging");
+  if (e.dataTransfer.types.includes("Files") && !recent && !kind && browsing)
+    main.classList.add("dragging");
 });
 window.addEventListener("dragleave", (e) => {
   if (!e.relatedTarget) main.classList.remove("dragging");
@@ -1529,7 +1728,7 @@ window.addEventListener("dragleave", (e) => {
 window.addEventListener("drop", (e) => {
   e.preventDefault();
   main.classList.remove("dragging");
-  if (!recent && !kind&&browsing && !document.querySelector("dialog[open]"))
+  if (!recent && !kind && browsing && !document.querySelector("dialog[open]"))
     enqueue([...e.dataTransfer.files], path);
 });
 window.addEventListener("beforeunload", (e) => {

@@ -12,7 +12,8 @@
     <script defer src="/app.js"></script>
   </head>
   <body>
-    <div id="pair">
+    <div id="connecting" role="status" hidden>연결 확인 중…</div>
+    <div id="pair" hidden>
       <div class="device-card">
         <div class="brand"><img src="/favicon.svg" width="30" height="30" alt="">minicloud</div>
         <h1 id="pairTitle">브라우저 연결</h1>
@@ -89,6 +90,13 @@
           >
           <button id="filterButton" aria-label="필터" aria-haspopup="dialog" aria-controls="filterDialog"><i data-icon="filter"></i>필터</button>
           <button id="exitSearch" hidden>닫기</button>
+          <div class="actions">
+            <button id="new" aria-label="새 폴더"><i data-icon="new"></i>새 폴더</button>
+            <button class="primary" id="upload">
+              <i data-icon="up"></i>업로드
+            </button>
+            <input type="file" multiple hidden id="picker" />
+          </div>
         </header>
         <div id="searchSummary" hidden>
           <button id="backResults" hidden>← 검색 결과</button>
@@ -103,6 +111,25 @@
             <div id="crumbs" aria-label="현재 경로"></div>
             <span id="count"></span>
             <span id="selection" aria-live="polite"></span>
+            <div id="bulk">
+              <button id="clearSelection"><i data-icon="close"></i>취소</button>
+              <button id="renameCategory" hidden disabled><i data-icon="pencil"></i>이름 변경</button>
+              <button id="deleteCategories" class="danger" hidden disabled><i data-icon="trash"></i>카테고리 삭제</button>
+              <button id="restore" hidden disabled>
+                <i data-icon="restore"></i>복원
+              </button>
+              <button id="purge" class="danger" hidden disabled>
+                <i data-icon="trash"></i>완전 삭제
+              </button>
+              <button id="download" disabled>
+                <i data-icon="down"></i>다운로드
+              </button>
+              <button id="copy" disabled><i data-icon="copy"></i>복사</button>
+              <button id="unlinkCategory" hidden disabled><i data-icon="unlink"></i>카테고리 해제</button>
+              <button id="delete" class="danger" disabled>
+                <i data-icon="trash"></i>삭제
+              </button>
+            </div>
             <div class="tools">
               <button id="refresh" aria-label="새로고침" title="새로고침">
                 <i data-icon="refresh"></i>
@@ -127,33 +154,13 @@
               </div>
             </div>
           </div>
-          <div id="bulk">
-            <button id="clearSelection"><i data-icon="close"></i>취소</button>
-            <button id="renameCategory" hidden disabled><i data-icon="pencil"></i>이름 변경</button>
-            <button id="deleteCategories" class="danger" hidden disabled><i data-icon="trash"></i>카테고리 삭제</button>
-            <button id="restore" hidden disabled>
-              <i data-icon="restore"></i>복원
-            </button>
-            <button id="purge" class="danger" hidden disabled>
-              <i data-icon="trash"></i>완전 삭제
-            </button>
-            <button id="download" disabled>
-              <i data-icon="down"></i>다운로드
-            </button>
-            <button id="copy" disabled><i data-icon="copy"></i>복사</button>
-            <button id="unlinkCategory" hidden disabled><i data-icon="unlink"></i>카테고리 해제</button>
-            <button id="delete" class="danger" disabled>
-              <i data-icon="trash"></i>삭제
-            </button>
-            <div class="actions">
-              <button id="new" aria-label="새 폴더"><i data-icon="new"></i>새 폴더</button>
-              <button class="primary" id="upload">
-                <i data-icon="up"></i>업로드
-              </button>
-              <input type="file" multiple hidden id="picker" />
+          <div class="noticeLayer">
+            <div id="notice" hidden>
+              <i data-icon="warning"></i>
+              <output id="error" role="alert"></output>
+              <button id="dismissError" aria-label="오류 메시지 닫기"><i data-icon="close"></i></button>
             </div>
           </div>
-          <output id="error"></output>
           <div class="row heading">
             <input
               id="all"
@@ -169,6 +176,14 @@
           <div id="pager" hidden><button id="prevPage">이전</button><span id="pageLabel" aria-live="polite"></span><button id="nextPage">다음</button></div>
         </section>
       </main>
+    </div>
+    <div id="dragPreview" aria-hidden="true" hidden>
+      <div id="dragIcon"></div>
+      <div class="dragText">
+        <strong id="dragName"></strong>
+        <span id="dragHint"></span>
+      </div>
+      <span id="dragCount" hidden></span>
     </div>
     <dialog id="folderDialog">
       <form id="create">

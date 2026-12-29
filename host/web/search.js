@@ -218,9 +218,13 @@ function searchOptions(q) {
   $("filterButton").hidden = special;
   $("filterButton").classList.toggle("active", filtered);
 
-  $("searchSummary").hidden = !useIndex && !returnPoint;
+  const myFiles = !kind && !recent;
+  const showOrder = myFiles && searching;
+  $("searchSummary").hidden = !showOrder && !returnPoint;
   $("backResults").hidden = !returnPoint;
-  $("order").hidden = !useIndex;
+  $("order").hidden = !showOrder;
+  for (const button of document.querySelectorAll(".heading [data-sort]"))
+    button.hidden = !myFiles;
   $("order").value =
     sort === "Rank" ? sort : sort + (direction < 0 ? "Desc" : "Asc");
   const {
@@ -235,7 +239,7 @@ function searchOptions(q) {
   } = appliedFilters;
   const root = scope === "custom" ? folder : scope ? path : "";
   $("searchScope").textContent =
-    searching && !kind
+    showOrder
       ? scope
         ? "내 파일 / " +
           (root || "루트") +

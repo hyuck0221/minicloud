@@ -60,7 +60,15 @@ async function run() {
       await tap("#tiles");
       await fits();
       await tap("#rows");
+      const tools = page.locator(".tools");
+      const right = await tools.evaluate(
+        (el) => el.getBoundingClientRect().right,
+      );
       await tap("#all");
+      assert.equal(
+        await tools.evaluate((el) => el.getBoundingClientRect().right),
+        right,
+      );
       await page.locator("#download").waitFor();
       await fits();
       await tap("#clearSelection");
@@ -83,9 +91,28 @@ async function run() {
     await tap("#favorites");
     await page.locator("#favorites.active").waitFor();
     await page.getByText("한강 노을.jpg").first().waitFor();
+    const noSorting = async () => {
+      assert(await page.locator("#searchSummary").isHidden());
+      assert.equal(await page.locator(".heading [data-sort]:visible").count(), 0);
+      assert(await page.locator(".heading label").isVisible());
+    };
+    await noSorting();
+    await tap("#recent");
+    await noSorting();
+    await tap("#more");
+    await tap("#trash");
+    await noSorting();
     await page.setViewportSize({ width: 1024, height: 760 });
+    for (const selector of ["#categoryNav", "#recent", "#favorites", "[data-kind=image]"]) {
+      await tap(selector);
+      await noSorting();
+    }
     await tap("aside #home");
-    await page.locator("#bulk #upload:enabled").waitFor();
+    await page.locator("header #upload:enabled").waitFor();
+    assert.equal(await page.locator(".heading [data-sort]:visible").count(), 3);
+    assert(await page.locator("#bulk").isHidden());
+    await tap("#all");
+    await page.locator(".bar #download:enabled").waitFor();
     assert.deepEqual(errors, []);
     console.log(
       "PASS mobile navigation, selection, grid, folders and desktop resize",
