@@ -50,8 +50,8 @@ function rowTools(div, f, details) {
     star.setAttribute("aria-pressed", favorites.has(id));
     star.title = favorites.has(id) ? "즐겨찾기 해제" : "즐겨찾기 추가";
     star.setAttribute("aria-label", f.Name + " " + star.title);
+    star.replaceChildren(icon(favorites.has(id) ? "filledStar" : "star"));
   }
-  star.append(icon("star"));
   update();
   star.onclick = () => {
     if (!favoriteKey) return fail(Error("저장소 연결을 확인하세요."));
@@ -62,14 +62,23 @@ function rowTools(div, f, details) {
     if (kind === "favorites") refresh();
   };
   tools.append(star);
+  const parent = () => visitFolder(f.Path.split("/").slice(0, -1).join("/"));
   if (details) {
-    const open = node("button", "");
+    const open = node("button", "", "openParent");
     open.title = "원본 폴더 열기";
     open.setAttribute("aria-label", f.Name + " 원본 폴더 열기");
     open.append(icon("folder"));
-    open.onclick = () => visitFolder(f.Path.split("/").slice(0, -1).join("/"));
+    open.onclick = parent;
     tools.append(open);
   }
+  const menu = node("button", "", "rowMenuButton");
+  menu.title = "추가 작업";
+  menu.setAttribute("aria-label", f.Name + " 추가 작업");
+  menu.setAttribute("aria-haspopup", "dialog");
+  menu.setAttribute("aria-controls", "itemActions");
+  menu.append(icon("more"));
+  menu.onclick = () => openItemActions(menu, f, details ? parent : null);
+  tools.append(menu);
   div.append(tools);
 }
 function markMatches(el) {
@@ -220,7 +229,8 @@ function searchOptions(q) {
 
   const myFiles = !kind && !recent;
   const showOrder = myFiles && searching;
-  $("searchSummary").hidden = !showOrder && !returnPoint;
+  $("searchSummary").hidden = !showOrder && !returnPoint && !filtered;
+  $("resetResults").hidden = !filtered;
   $("backResults").hidden = !returnPoint;
   $("order").hidden = !showOrder;
   for (const button of document.querySelectorAll(".heading [data-sort]"))
@@ -238,14 +248,26 @@ function searchOptions(q) {
     folder,
   } = appliedFilters;
   const root = scope === "custom" ? folder : scope ? path : "";
-  $("searchScope").textContent =
-    showOrder
-      ? scope
-        ? "내 파일 / " +
-          (root || "루트") +
-          (scope === "direct" ? " · 이 폴더만" : " · 하위 포함")
-        : "전체 파일에서 검색"
-      : "";
+  // Summarize applied values, even when the filter dialog has unsaved edits.
+  const labels = [];
+  if (showOrder) {
+    labels.push(scope
+      ? "내 파일 / " + (root || "루트") + (scope === "direct" ? " (이 폴더만)" : " (하위 포함)")
+      : "전체 파일에서 검색");
+  }
+  const optionLabel = (id, value) =>
+    Array.from($(id).options).find((option) => option.value === value)?.label;
+  if (fileType) labels.push(optionLabel("fileType", fileType));
+  if (extension) labels.push(extension);
+  if (period === "custom") {
+    const { fromDate, toDate } = appliedFilters;
+    if (fromDate && toDate) labels.push(fromDate + " ~ " + toDate);
+    else if (fromDate) labels.push(fromDate + "부터");
+    else if (toDate) labels.push(toDate + "까지");
+    else labels.push("모든 수정일");
+  } else if (period) labels.push(optionLabel("period", period));
+  if (sizeMin && sizeMax) labels.push(sizeMin + " ~ " + sizeMax + " " + sizeUnit);
+  $("searchScope").textContent = labels.join(" · ");
   if (special) return;
   if (!useIndex)
     return new URLSearchParams({
@@ -340,9 +362,10 @@ function setupSearch() {
     page = 0;
     refresh();
   };
-  $("clearFilters").onclick = () => {
+  $("resetResults").onclick = $("clearFilters").onclick = () => {
     fillFilters({});
     $("filters").requestSubmit();
+    $("filterButton").focus({ preventScroll: true });
   };
   $("order").onchange = () => {
     sort = $("order").value.replace(/(Asc|Desc)$/, "");

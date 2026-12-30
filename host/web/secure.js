@@ -334,10 +334,10 @@ const secure = (() => {
       }
       el("pairTitle").textContent = nativeApp
         ? "Mac에서 연결을 승인하세요"
-        : "브라우저 승인";
+        : "브라우저 연결 승인";
       el("pairText").textContent = nativeApp
         ? "Mac의 연결 기기에서 번호와 권한을 확인하세요. 2분 동안 유효합니다."
-        : "Android 앱에서 QR을 스캔하거나 Mac의 연결 기기에서 승인하세요. 2분 안에 번호를 비교하세요.";
+        : "Android 앱에서 QR 코드를 스캔하거나 Mac에서 ‘연결 기기’를 여세요. 2분 안에 아래 번호를 확인하고 승인해 주세요.";
       el("pairCode").textContent = String(code).padStart(6, "0");
       el("pairCode").hidden = false;
       showScreen("pair");

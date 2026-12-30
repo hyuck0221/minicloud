@@ -12,17 +12,21 @@
     <script defer src="/app.js"></script>
   </head>
   <body>
-    <div id="connecting" role="status" hidden>연결 확인 중…</div>
+    <div id="connecting" role="status" hidden>
+      <img src="/favicon.svg" width="36" height="36" alt="minicloud">연결 확인 중…
+    </div>
     <div id="pair" hidden>
+      <div class="landscape" aria-hidden="true"></div>
       <div class="device-card">
-        <div class="brand"><img src="/favicon.svg" width="30" height="30" alt="">minicloud</div>
+        <div class="brand"><img src="/favicon.svg" width="32" height="32" alt="">minicloud</div>
         <h1 id="pairTitle">브라우저 연결</h1>
-        <p id="pairText" role="status">Mac 또는 등록된 Android 앱에서 이 브라우저의 연결을 승인하세요.</p>
+        <p id="pairText" role="status">연결을 요청한 뒤 Mac이나 등록된 Android 앱에서 이 브라우저를 승인해 주세요.</p>
         <canvas id="pairQR" width="222" height="222" aria-label="브라우저 연결 QR 코드" hidden></canvas>
         <div id="pairCode" hidden></div>
         <div id="pairOptions" hidden>
-          <label><input type="checkbox" id="remember"> 이 브라우저 기억하기</label>
-          <button class="primary" id="pairButton">연결 요청</button>
+          <label><input type="checkbox" id="remember" aria-describedby="rememberHint">이 브라우저 기억하기</label>
+          <small id="rememberHint">개인 기기에서만 선택하세요.</small>
+          <button class="primary" id="pairButton">연결 요청<i data-icon="forward"></i></button>
         </div>
         <button id="retryPair" class="primary" hidden>다시 시도</button>
         <button id="forget" hidden>이 브라우저 등록 정보 지우기</button>
@@ -30,20 +34,14 @@
     </div>
     <div id="app" hidden>
       <aside>
-        <div class="brand">
-          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-            <path
-              fill="#225bea"
-              d="M1 19V9l8-5 5 3 5-3 8 5v10l-6 4V12l-4 2.5V21l-6 3V14.5L7 12v11Z"
-            /></svg
-          >minicloud
-        </div>
+        <div class="brand"><img src="/favicon.svg" width="30" height="30" alt="">minicloud</div>
         <nav aria-label="파일 탐색">
           <button id="home" class="active">
             <i data-icon="folder"></i>내 파일
           </button>
           <button id="favorites"><i data-icon="star"></i>즐겨찾기</button>
           <button id="recent"><i data-icon="clock"></i>최근 파일</button>
+          <button id="trash"><i data-icon="trash"></i>휴지통</button>
           <div class="group">파일 유형</div>
           <button data-kind="image"><i data-icon="image"></i>이미지</button>
           <button data-kind="document"><i data-icon="file"></i>문서</button>
@@ -51,28 +49,20 @@
           <button data-kind="audio"><i data-icon="audio"></i>오디오</button>
           <div id="categoryNavigation" aria-labelledby="categoryNavTitle">
             <div class="group" id="categoryNavTitle">카테고리</div>
-            <button id="categoryNav"><i data-icon="tag"></i>전체</button>
+            <button id="categoryNav"><i data-icon="tag"></i>전체 보기</button>
             <div id="pinnedCategories"></div>
           </div>
         </nav>
-        <div class="storageNav">
-          <div id="storage" aria-label="저장 볼륨 공간">
-            <div class="capacity">
-              <span><strong id="used"></strong><span id="total"></span></span>
-              <span id="remaining">공간 확인 중</span>
-            </div>
-            <progress
-              id="usage"
-              aria-label="볼륨 사용률"
-              max="100"
-              value="0"
-            ></progress>
+        <div id="storage" aria-label="저장 볼륨 공간">
+          <div class="capacity">
+            <strong><i data-icon="drive"></i>저장 볼륨</strong>
+            <span id="remaining">공간 확인 중</span>
           </div>
-          <button id="trash"><i data-icon="trash"></i>휴지통</button>
+          <progress id="usage" aria-label="볼륨 사용률" max="100" value="0"></progress>
+          <span id="used"></span><span id="total"></span>
+          <div id="connection" role="status">연결 확인 중</div>
         </div>
-        <div class="connection">
-          <i data-icon="drive"></i><span id="connection">연결 확인 중</span>
-        </div>
+        <div class="landscape" aria-hidden="true"></div>
       </aside>
       <main>
         <div id="mobileTop"></div>
@@ -80,16 +70,13 @@
           <button id="more" aria-haspopup="dialog" aria-controls="moreMenu"><i data-icon="menu"></i>더보기</button>
         </div>
         <header>
-          <label
-            ><i data-icon="search"></i
-            ><input
-              type="search"
-              id="search"
-              placeholder="파일 및 폴더 검색"
-              aria-label="파일명 검색"
-            /><kbd>⌘ K</kbd></label
-          >
-          <button id="filterButton" aria-label="필터" aria-haspopup="dialog" aria-controls="filterDialog"><i data-icon="filter"></i>필터</button>
+          <div class="searchBox">
+            <label><i data-icon="search"></i>
+              <input type="search" id="search" placeholder="파일 및 폴더 검색" aria-label="파일명 검색" autocomplete="off" />
+              <kbd aria-hidden="true">⌘ K</kbd>
+            </label>
+            <button id="filterButton" title="검색 필터" aria-label="필터" aria-haspopup="dialog" aria-controls="filterDialog"><i data-icon="filter"></i><span>필터</span></button>
+          </div>
           <button id="exitSearch" hidden>닫기</button>
           <div class="actions">
             <button id="new" aria-label="새 폴더"><i data-icon="new"></i>새 폴더</button>
@@ -100,20 +87,21 @@
           </div>
         </header>
         <div id="searchSummary" hidden>
-          <button id="backResults" hidden>← 검색 결과</button>
+          <button id="backResults" hidden><i data-icon="prev"></i>검색 결과</button>
           <span id="searchScope"></span>
+          <button id="resetResults" hidden><i data-icon="close"></i>필터 해제</button>
           <select id="order" aria-label="검색 결과 정렬">
             <option value="Rank">관련도순</option><option value="ModifiedDesc">최신순</option><option value="ModifiedAsc">오래된순</option>
             <option value="NameAsc">이름 오름차순</option><option value="NameDesc">이름 내림차순</option><option value="SizeDesc">큰 파일순</option><option value="SizeAsc">작은 파일순</option>
           </select>
         </div>
-        <section>
+        <section class="explorer" aria-labelledby="crumbs">
           <div class="bar">
-            <div id="crumbs" aria-label="현재 경로"></div>
-            <span id="count"></span>
+            <h1 id="crumbs"></h1>
+            <span id="count" role="status"></span>
             <span id="selection" aria-live="polite"></span>
             <div id="bulk">
-              <button id="clearSelection"><i data-icon="close"></i>취소</button>
+              <button id="clearSelection" title="선택 취소 (Esc)"><i data-icon="close"></i>취소</button>
               <button id="renameCategory" hidden disabled><i data-icon="pencil"></i>이름 변경</button>
               <button id="deleteCategories" class="danger" hidden disabled><i data-icon="trash"></i>카테고리 삭제</button>
               <button id="restore" hidden disabled>
@@ -125,7 +113,7 @@
               <button id="download" disabled>
                 <i data-icon="down"></i>다운로드
               </button>
-              <button id="copy" disabled><i data-icon="copy"></i>복사</button>
+              <button id="copy" disabled><i data-icon="copy"></i>복사·이동</button>
               <button id="unlinkCategory" hidden disabled><i data-icon="unlink"></i>카테고리 해제</button>
               <button id="delete" class="danger" disabled>
                 <i data-icon="trash"></i>삭제
@@ -168,10 +156,11 @@
               type="checkbox"
               aria-label="항목 전체 선택"
               title="전체 선택"
-            /><label for="all">전체 선택</label
-            ><button data-sort="Name">이름</button
-            ><button data-sort="Size" class="size">크기</button
-            ><button data-sort="Modified" class="date">수정일</button>
+            />
+            <label for="all">전체 선택</label>
+            <button data-sort="Name">이름</button>
+            <button data-sort="Modified" class="date">수정일</button>
+            <button data-sort="Size" class="size">크기</button>
           </div>
           <div id="list"></div>
           <div id="pager" hidden><button id="prevPage">이전</button><span id="pageLabel" aria-live="polite"></span><button id="nextPage">다음</button></div>
@@ -186,15 +175,30 @@
       </div>
       <span id="dragCount" hidden></span>
     </div>
-    <dialog id="folderDialog">
+    <dialog id="itemActions" aria-labelledby="actionName">
+      <div class="title">
+        <strong id="actionName"></strong>
+        <button data-close aria-label="닫기"><i data-icon="close"></i></button>
+      </div>
+      <button id="itemOpen"><i data-icon="file"></i>파일 상세</button>
+      <button id="itemParent"><i data-icon="folder"></i>원본 폴더 열기</button>
+      <button id="itemDownload"><i data-icon="down"></i>다운로드</button>
+      <button id="itemCopy"><i data-icon="copy"></i>복사</button>
+      <button id="itemMove"><i data-icon="move"></i>이동</button>
+      <button id="itemDelete" class="danger"><i data-icon="trash"></i>삭제</button>
+    </dialog>
+    <dialog id="folderDialog" aria-labelledby="folderTitle">
       <form id="create">
-        <h2>새 폴더</h2>
+        <h2 id="folderTitle">새 폴더</h2>
+        <label for="name">폴더 이름</label>
         <input
           id="name"
           required
-          placeholder="폴더 이름"
-          aria-label="폴더 이름"
+          placeholder="이름을 입력하세요"
+          autocomplete="off"
+          aria-describedby="folderError"
         />
+        <output id="folderError" role="alert"></output>
         <div class="actions">
           <button type="button" id="cancel">취소</button
           ><button class="primary">만들기</button>
@@ -204,7 +208,7 @@
     <div id="queue" hidden>
       <div class="qhead">
         <button id="fold" aria-expanded="true">
-          업로드 대기열 <span id="summary"></span>
+          <i data-icon="upload"></i>업로드 <span id="summary"></span><i data-icon="chevron"></i>
         </button>
         <button id="clear">완료 지우기</button>
       </div>
@@ -259,6 +263,7 @@
           <dd>
             <button id="fileEncryptionToggle" type="button" role="switch" aria-checked="false" aria-labelledby="fileEncryptionLabel" disabled>
               <span class="switchTrack" aria-hidden="true"></span>
+              <span id="encryptionState"></span>
             </button>
           </dd>
         </dl>
@@ -288,13 +293,13 @@
     <dialog id="moreMenu" aria-labelledby="moreTitle">
       <div class="title">
         <h2 id="moreTitle">더보기</h2>
-        <button data-close aria-label="닫기">×</button>
+        <button data-close aria-label="닫기"><i data-icon="close"></i></button>
       </div>
     </dialog>
-    <dialog id="destination">
+    <dialog id="destination" aria-labelledby="destinationTitle">
       <div class="title">
-        <h2>복사할 위치</h2>
-        <button data-close aria-label="닫기">×</button>
+        <h2 id="destinationTitle">복사할 위치</h2>
+        <button data-close aria-label="닫기"><i data-icon="close"></i></button>
       </div>
       <div id="targetPath"></div>
       <div id="folders"></div>
@@ -321,7 +326,7 @@
         </div>
       </form>
     </dialog>
-    <dialog id="confirm">
+    <dialog id="confirm" aria-labelledby="confirmTitle" aria-describedby="warning">
       <h2 id="confirmTitle"></h2>
       <p id="warning"></p>
       <div class="actions">
@@ -378,8 +383,8 @@
         </div>
       </form>
     </dialog>
-    <dialog id="scopePicker">
-      <h2>검색할 폴더 선택</h2><p id="pickedPath"></p><div id="scopeFolders"></div>
+    <dialog id="scopePicker" aria-labelledby="scopeTitle">
+      <h2 id="scopeTitle">검색할 폴더 선택</h2><p id="pickedPath"></p><div id="scopeFolders"></div>
       <div class="actions"><button id="cancelScope">취소</button><button class="primary" id="useScope">폴더 선택</button></div>
     </dialog>
   </body>

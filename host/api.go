@@ -97,7 +97,7 @@ func browserHandler(address, localhost, httpsHost string, next http.Handler) htt
 			case "/api/health":
 				io.WriteString(w, "minicloud-ok")
 				return
-			case "/", "/age.js", "/secure.js", "/app.js", "/search.js", "/style.css", "/favicon.svg":
+			case "/", "/age.js", "/secure.js", "/app.js", "/search.js", "/style.css", "/favicon.svg", "/icons.svg", "/landscape.webp":
 				name := r.URL.Path
 				if name == "/" {
 					name = "/index.html"

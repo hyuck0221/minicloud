@@ -80,6 +80,13 @@ async function run() {
     assert.equal(await el("sizeUnit").inputValue(), "MB");
     assert.equal(await el("extension").inputValue(), "");
     await el("cancelFilters").click();
+    await el("filterButton").click();
+    await el("extension").fill("pdf");
+    await el("applyFilters").click();
+    await el("searchScope").filter({ hasText: "pdf" }).waitFor();
+    await el("resetResults").click();
+    assert(await el("resetResults").isHidden());
+    assert.equal(await el("search").inputValue(), dir + " ㅈㅈ 정산");
     await el("favorites").click();
     await page
       .locator(".rowTools button[title='즐겨찾기 해제']")

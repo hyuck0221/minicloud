@@ -1,40 +1,14 @@
 const $ = (id) => document.getElementById(id);
 const selected = new Map();
-const paths = {
-  menu: "M4 6h16M4 12h16M4 18h16",
-  star: "M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 18l-5.8 2.9 1.1-6.5-4.7-4.6 6.5-.9Z",
-  filter: "M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8ZM13 15h4v4h-4Z",
-  close: "M6 6l12 12M18 6 6 18",
-  pencil: "M4 16 16 4a2.83 2.83 0 0 1 4 4L8 20l-5 1ZM14 6l4 4",
-  copy: "M8 8h12v13H8ZM4 16H3V3h12v1",
-  restore: "M3 4v6h6M3 10a9 9 0 1 1 2 8",
-  trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
-  tag: "M3 4h8l10 10-7 7L3 10V4ZM7 8h.01",
-  warning:
-    "M10.6 4.5a1.6 1.6 0 0 1 2.8 0l7.4 12.8a1.6 1.6 0 0 1-1.4 2.4H4.6a1.6 1.6 0 0 1-1.4-2.4l7.4-12.8ZM12 9v4m0 3v.1",
-  pin: "M15 3l6 6-4 1-4 5v3l-7-7h3l5-4 1-4ZM9 15l-6 6",
-  unlink: "M3 4h8l10 10-7 7L3 10V4ZM7 8h.01M11 12l5 5m0-5-5 5",
-  image: "M3 3h18v18H3ZM3 17l5-5 4 4 4-5 5 6M15 7h.1",
-  video: "M3 5h13v14H3ZM16 10l5-3v10l-5-3",
-  audio:
-    "M9 17V5l11-2v12M9 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0M20 15a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
-  rows: "M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11",
-  tiles: "M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h6v6h-6Z",
-  drive: "M3 14l3-10h12l3 10v6H3ZM3 14h18M16 17h1",
-  folder: "M2 7V5q0-1 2-1h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 9h20",
-  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
-
-  search: "M17 10A7 7 0 1 1 3 10a7 7 0 1 1 14 0M15 15l6 6",
-  new: "M2 7V4h7l3 3h10v13H2ZM12 10v7m-3-3.5h6",
-  up: "M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
-  down: "M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5",
-  refresh: "M20 10a8 8 0 1 0-1 6M20 4v6h-6",
-  file: "M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h4",
-};
 function icon(key) {
-  const i = document.createElement("i");
-  i.innerHTML = `<svg class="${key}" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
-  return i.firstChild;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const use = document.createElementNS(ns, "use");
+  svg.classList.add(key);
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", "/icons.svg#" + key);
+  svg.append(use);
+  return svg;
 }
 document
   .querySelectorAll("[data-icon]")
@@ -137,6 +111,8 @@ const brand = sidebar.querySelector(".brand");
 const primaryTabs = [$("home"), $("favorites"), $("recent")];
 const header = document.querySelector("main header");
 const createActions = header.querySelector(".actions");
+if (!/Mac|iPhone|iPad/.test(navigator.platform))
+  header.querySelector("kbd").textContent = "Ctrl K";
 function arrangeNavigation() {
   $("moreMenu").close();
   if (mobile.matches) {
@@ -165,7 +141,7 @@ $("clearSelection").onclick = () => {
 function go(p, r = false, k = "", tag = "", state) {
   if (!detail.hidden && !closeDetails()) return;
   $("moreMenu").close();
-  if (mobile.matches) window.scrollTo(0, 0);
+  window.scrollTo(0, 0);
   clearTimeout(timer);
   timer = null;
   selected.clear();
@@ -220,11 +196,24 @@ for (const b of document.querySelectorAll("[data-sort]"))
       refresh();
     } else render();
   };
+function setView(view) {
+  $("app").classList.toggle("grid", view === "tiles");
+  for (const key of ["tiles", "rows"])
+    $(key).setAttribute("aria-pressed", key === view);
+}
+try {
+  if (localStorage.getItem("minicloud.view") === "tiles") setView("tiles");
+} catch {
+  // Keep the default layout when this browser blocks site storage.
+}
 for (const id of ["tiles", "rows"])
   $(id).onclick = () => {
-    $("app").classList.toggle("grid", id === "tiles");
-    for (const key of ["tiles", "rows"])
-      $(key).setAttribute("aria-pressed", key === id);
+    setView(id);
+    try {
+      localStorage.setItem("minicloud.view", id);
+    } catch {
+      // Switching views still works for this tab.
+    }
   };
 document.addEventListener("keydown", (e) => {
   if (
@@ -313,7 +302,7 @@ function bread() {
   const bar = $("crumbs");
   bar.replaceChildren();
   parts.forEach((name, i) => {
-    if (i) bar.append("›");
+    if (i) bar.append(icon("right"));
     if (i === parts.length - 1) bar.append(node("span", name));
     else {
       const b = node("button", name);
@@ -343,35 +332,43 @@ function size(n) {
     ["B", "KB", "MB", "GB", "TB"][i]
   );
 }
-// File glyphs stay legible at list size and scale with the grid.
+// The same silhouettes identify files in the list, grid, inspector and drag preview.
 function fileGlyph(file) {
-  if (file.Dir) {
-    const folder = icon("folder");
-    folder.innerHTML = `
-      <path fill="#438ade" d="M1 5q0-2 2-2h6l2 2h10q2 0 2 2v12H1Z"/>
-      <path fill="#e2f2ff" d="M2 7h20v4H2z"/>
-      <rect fill="#72b5f6" x="1" y="8" width="22" height="13" rx="2"/>`;
-    return folder;
-  }
-  const type = category(file.Name);
-  const glyph = icon("file");
-  const extension = file.Name.match(/\.([a-z0-9]{1,4})$/i)?.[1].toUpperCase();
-  if (!extension) return glyph;
-  glyph.innerHTML = `
-    <path fill="white" stroke="#aab2be" stroke-width=".85" d="M4 1h10l6 6v16H4Z"/>
-    <path fill="#d5dbe2" stroke="none" d="M14 1v6h6Z"/>
-    <rect x="1" y="10" width="22" height="10" rx="1" stroke="none" fill="currentColor"/>
-    <text x="12" y="17.2" text-anchor="middle" fill="white" stroke="none"
-          font-size="6.5" font-weight="700"></text>`;
-  const label = glyph.lastElementChild;
-  label.textContent = extension;
-  if (extension.length === 4) {
-    label.setAttribute("textLength", "18");
-    label.setAttribute("lengthAdjust", "spacingAndGlyphs");
-  }
-  glyph.dataset.type = type || "other";
-  glyph.dataset.extension = extension;
-  return glyph;
+  if (file.Dir) return icon("folder-open");
+  const ext = file.Name.match(/\.([^.]+)$/)?.[1].toLowerCase();
+  const types = {
+    pdf: "pdf", xls: "xls", xlsx: "xls", csv: "xls", numbers: "xls",
+    ppt: "ppt", pptx: "ppt", key: "ppt",
+    zip: "archive", gz: "archive", tar: "archive", rar: "archive", "7z": "archive",
+    html: "code", js: "code", css: "code", json: "code",
+  };
+  const kind = category(file.Name);
+  const type = Object.hasOwn(types, ext) ? types[ext] : kind === "document" ? "text" : kind;
+  return icon(type ? "file-" + type : "other");
+}
+// A range is local to the currently rendered page and sort order.
+let rangeAnchor;
+function selectionBox(item, row, label) {
+  const check = node("input", "");
+  check.type = "checkbox";
+  check.setAttribute("aria-label", label);
+  check.checked = selected.has(item.Path);
+  row.classList.toggle("selected", check.checked);
+  check.onclick = (event) => {
+    const end = items.indexOf(item);
+    const start = event.shiftKey && rangeAnchor !== undefined ? rangeAnchor : end;
+    for (let i = Math.min(start, end); i <= Math.max(start, end); i++) {
+      const f = items[i];
+      const target = $("list").children[i];
+      if (check.checked) selected.set(f.Path, f);
+      else selected.delete(f.Path);
+      target.querySelector("input").checked = check.checked;
+      target.classList.toggle("selected", check.checked);
+    }
+    rangeAnchor = end;
+    syncSelection();
+  };
+  return check;
 }
 function row(f, details) {
   const div = node("div", "", "row");
@@ -410,8 +407,8 @@ function row(f, details) {
   name.dataset.meta = timestamp.slice(0, 10) + (f.Dir ? "" : " · " + size(f.Size));
   div.append(
     link,
-    node("span", f.Dir ? "—" : size(f.Size), "size"),
     node("span", timestamp, "date"),
+    node("span", f.Dir ? "—" : size(f.Size), "size"),
   );
   if (!f.Deleted) rowTools(div, f, details);
   if (f.Deleted) {
@@ -423,18 +420,11 @@ function row(f, details) {
     link.onclick = () => showDetails(f, link);
     div.classList.toggle("inspected", current?.Path === f.Path);
   }
-  const check = node("input", "");
-  check.type = "checkbox";
-  check.setAttribute("aria-label", f.Name + " 선택");
-  check.checked = selected.has(f.Path);
-  div.classList.toggle("selected", check.checked);
-  check.onchange = () => {
-    if (check.checked) selected.set(f.Path, f);
-    else selected.delete(f.Path);
-    div.classList.toggle("selected", check.checked);
-    syncSelection();
-  };
+  const check = selectionBox(f, div, f.Name + " 선택");
   div.prepend(check);
+  div.onclick = (event) => {
+    if (event.target === div || event.target.matches(".date, .size")) link.click();
+  };
   if (f.Deleted) return div;
   div.classList.add("movable");
   div.onpointerdown = (event) => {
@@ -449,17 +439,7 @@ function row(f, details) {
 function categoryRow(item) {
   const { Name, Count } = item;
   const row = node("div", "", "row category-row");
-  const check = node("input", "");
-  check.type = "checkbox";
-  check.setAttribute("aria-label", Name + " 카테고리 선택");
-  check.checked = selected.has(Name);
-  row.classList.toggle("selected", check.checked);
-  check.onchange = () => {
-    if (check.checked) selected.set(Name, item);
-    else selected.delete(Name);
-    row.classList.toggle("selected", check.checked);
-    syncSelection();
-  };
+  const check = selectionBox(item, row, Name + " 카테고리 선택");
   const pin = node("button", "", "category-pin");
   pin.append(icon("pin"));
   const renderPin = () => {
@@ -672,14 +652,53 @@ function dateLabel(ms) {
     pad(d.getMinutes())
   );
 }
+function emptyState() {
+  const empty = node("div", "", "empty");
+  const searching = renderedQuery || (paged && hasFilters());
+  const [glyph, title, hint] = searching
+    ? ["search", "검색 결과가 없습니다", "검색어나 필터를 바꿔 보세요."]
+    : kind === "trash"
+      ? ["trash", "휴지통이 비어 있습니다", "삭제한 항목은 여기에 보관됩니다."]
+      : kind === "favorites"
+        ? ["star", "즐겨찾기가 비어 있습니다", "자주 쓰는 파일이나 폴더에 별표를 눌러 보세요."]
+        : categoryCatalog()
+          ? ["tag", "등록된 카테고리가 없습니다", "파일 상세에서 수정을 눌러 카테고리를 추가하세요."]
+          : recent || kind
+            ? [kind === "document" ? "file" : kind === "categories" ? "tag" : kind || "clock",
+               "표시할 파일이 없습니다", "내 파일에서 파일을 업로드하세요."]
+            : ["folder-open", "폴더가 비어 있습니다", "파일을 여기로 끌어 놓거나 기기에서 선택하세요."];
+  empty.append(icon(glyph), node("strong", title), node("p", hint));
+  if (browsing && !searching && !recent && !kind) {
+    const choose = node("button", "파일 선택");
+    choose.onclick = () => $("upload").click();
+    empty.append(choose);
+  } else if (searching && paged && (kind || recent || hasFilters())) {
+    const reset = node("button", "전체 파일에서 다시 검색");
+    reset.onclick = () => {
+      const query = $("search").value;
+      go("");
+      $("search").value = query;
+      scheduleSearch();
+      $("search").focus();
+    };
+    empty.append(reset);
+  }
+  return empty;
+}
 function render() {
   const q = renderedQuery;
+  rangeAnchor = undefined;
+  if ($("itemActions").open) $("itemActions").close();
   if (movePointer && !movePointer.navigated) endMove();
   $("list").replaceChildren();
   for (const b of document.querySelectorAll("[data-sort]")) {
-    if (b.dataset.sort === sort)
+    if (b.dataset.sort === sort) {
       b.dataset.order = direction > 0 ? "asc" : "desc";
-    else delete b.dataset.order;
+      b.title = direction > 0 ? "오름차순 정렬됨" : "내림차순 정렬됨";
+    } else {
+      delete b.dataset.order;
+      b.removeAttribute("title");
+    }
   }
   if (!paged || (browsing && total <= 50))
     items.sort(
@@ -696,46 +715,7 @@ function render() {
   syncSelection();
   $("count").textContent =
     (q ? "검색 결과 " : "") + (paged ? total : items.length) + "개";
-  if (!items.length) {
-    const empty = node("div", "", "empty");
-    empty.append(
-      icon(
-        q || (paged && !browsing)
-          ? "search"
-          : kind === "categories"
-            ? "tag"
-            : kind === "document"
-              ? "file"
-              : kind || "folder",
-      ),
-      node(
-        "strong",
-        q || (paged && hasFilters())
-          ? "검색 결과가 없습니다"
-          : kind === "trash"
-            ? "휴지통이 비어 있습니다"
-            : categoryCatalog()
-              ? "등록된 카테고리가 없습니다"
-              : recent || kind
-                ? "표시할 파일이 없습니다"
-                : "폴더가 비어 있습니다",
-      ),
-    );
-    if (paged && (kind || recent || hasFilters())) {
-      const reset = node("button", "전체 파일에서 다시 검색");
-      reset.onclick = () => {
-        const query = $("search").value;
-        go("");
-        $("search").value = query;
-        scheduleSearch();
-        $("search").focus();
-      };
-      empty.append(reset);
-    }
-    if (browsing && !q && !recent && !kind)
-      empty.append("여기에 파일을 놓거나 업로드 버튼을 누르세요.");
-    $("list").append(empty);
-  }
+  if (!items.length) $("list").append(emptyState());
   for (const f of items)
     $("list").append(
       categoryCatalog()
@@ -753,8 +733,8 @@ async function refreshStorage() {
     if (v !== storageVersion) return;
     loadStars(response.headers.get("X-Storage-ID"));
     const remaining = (Free / Total) * 100;
-    $("used").textContent = size(Total - Free).replace(" ", "");
-    $("total").textContent = " / " + size(Total).replace(" ", "");
+    $("used").textContent = size(Total - Free);
+    $("total").textContent = " / " + size(Total) + " 사용";
     $("remaining").textContent = Math.round(remaining) + "% 남음";
     $("storage").title = "저장 볼륨 가용 공간 " + size(Free);
     $("usage").value = 100 - remaining;
@@ -768,6 +748,10 @@ async function refreshStorage() {
 setInterval(() => {
   if (secure.connected() && !document.hidden) refreshStorage();
 }, 15000);
+function setConnection(message, online = false) {
+  if ($("connection").textContent !== message) $("connection").textContent = message;
+  $("connection").classList.toggle("online", online);
+}
 let renderedQuery = "";
 async function refresh(live = false) {
   if (live && timer) return;
@@ -831,7 +815,7 @@ async function refresh(live = false) {
     page = data.Page ?? 0;
     total = data.Total ?? 0;
     const files = tagged || paged ? data.Files : data;
-    $("connection").textContent = "호스트 연결됨";
+    setConnection("호스트 연결됨", true);
     renderedQuery = q;
     const next = catalog
       ? data.Categories.filter(({ Name }) =>
@@ -874,7 +858,7 @@ async function refresh(live = false) {
       selected.clear();
       syncSelection();
       $("list").replaceChildren();
-      $("connection").textContent = "연결 확인 필요";
+      setConnection("연결 확인 필요");
     }
   }
 }
@@ -888,23 +872,39 @@ function updateCategoryNav(categories) {
   showCategoryNav();
 }
 const dialog = $("folderDialog");
+const createButton = $("create").querySelector(".primary");
+let folderSession = 0;
 $("new").onclick = () => {
+  folderSession++;
+  createButton.disabled = $("name").readOnly = false;
   $("name").value = "";
+  $("folderError").textContent = "";
   dialog.showModal();
   $("name").focus();
 };
+$("name").oninput = () => $("folderError").textContent = "";
 $("cancel").onclick = () => dialog.close();
 $("create").onsubmit = async (e) => {
   e.preventDefault();
-  dialog.close();
+  if (createButton.disabled) return;
+  const session = folderSession;
+  createButton.disabled = $("name").readOnly = true;
   try {
     await request(
       "folder?" + new URLSearchParams({ path, name: $("name").value }),
       "",
     );
-    go(path);
+    if (dialog.open && session === folderSession) {
+      dialog.close();
+      go(path);
+    }
   } catch (e) {
-    fail(e);
+    if (!dialog.open || session !== folderSession) return fail(e);
+    $("folderError").textContent = e.message;
+    $("name").select();
+  } finally {
+    if (session === folderSession)
+      createButton.disabled = $("name").readOnly = false;
   }
 };
 $("upload").onclick = () => $("picker").click();
@@ -962,15 +962,26 @@ async function change(action, files, dest = "", name = "") {
   if (action !== "restore" && action !== "purge") files = selectedRoots(files);
   if (insideSelection(files, dest))
     throw Error("자기 자신이나 하위 폴더에는 복사하거나 이동할 수 없습니다.");
-  await request(
-    "change",
-    JSON.stringify({
-      action,
-      files: files.map(({ Path, Version }) => ({ Path, Version })),
-      dest,
-      name,
-    }),
-  );
+  const inspected = current;
+  const affectsPreview = (action === "move" || action === "delete") && current &&
+    (files.some((f) => f.Path === current.Path) || insideSelection(files, current.Path));
+  if (affectsPreview && (dirty() || saving))
+    throw Error("파일을 먼저 저장하거나 수정을 취소하세요.");
+  if (affectsPreview) detail.inert = true;
+  try {
+    await request(
+      "change",
+      JSON.stringify({
+        action,
+        files: files.map(({ Path, Version }) => ({ Path, Version })),
+        dest,
+        name,
+      }),
+    );
+    if (affectsPreview && current === inspected) closeDetails();
+  } finally {
+    if (affectsPreview) detail.inert = false;
+  }
   selected.clear();
   await refresh();
 }
@@ -1093,12 +1104,6 @@ function removeFiles(files) {
     async () => {
       try {
         await change("delete", files);
-        if (
-          current &&
-          (files.some((f) => f.Path === current.Path) ||
-            insideSelection(files, current.Path))
-        )
-          closeDetails(true);
       } catch (e) {
         dialogError(e);
       }
@@ -1128,6 +1133,49 @@ $("purge").onclick = () => {
   );
 };
 $("delete").onclick = () => removeFiles([...selected.values()]);
+
+// Single-item actions never substitute a different item into the bulk selection.
+const actionDialog = $("itemActions");
+function openItemActions(button, file, openParent) {
+  const link = button.closest(".row").querySelector(".item");
+  $("actionName").textContent = file.Name;
+  $("itemOpen").replaceChildren(
+    icon(file.Dir ? "folder" : "file"), file.Dir ? "폴더 열기" : "파일 상세",
+  );
+  $("itemParent").hidden = !openParent;
+  const actions = {
+    itemOpen: () => link.click(),
+    itemParent: openParent,
+    itemDownload: () => download([file]),
+    itemCopy: () => openDestination([file]),
+    itemMove: () => openDestination([file], true),
+    itemDelete: () => removeFiles([file]),
+  };
+  for (const [id, run] of Object.entries(actions))
+    $(id).onclick = () => {
+      actionDialog.close();
+      run?.();
+    };
+  button.focus({ preventScroll: true });
+  actionDialog.showModal();
+  if (mobile.matches) return;
+  const { right, top, bottom } = button.getBoundingClientRect();
+  const { width, height } = actionDialog.getBoundingClientRect();
+  actionDialog.style.left = Math.max(8, right - width) + "px";
+  actionDialog.style.top = Math.max(8, Math.min(
+    bottom + height + 12 < innerHeight ? bottom + 4 : top - height - 4,
+    innerHeight - height - 8,
+  )) + "px";
+}
+actionDialog.onclick = (event) => {
+  if (event.target !== actionDialog) return;
+  const rect = actionDialog.getBoundingClientRect();
+  if (event.clientX < rect.left || event.clientX > rect.right ||
+      event.clientY < rect.top || event.clientY > rect.bottom)
+    actionDialog.close();
+};
+window.addEventListener("resize", () => actionDialog.close());
+
 let dest = "",
   destVersion = 0,
   chosen = [];
@@ -1166,14 +1214,15 @@ async function folders(p) {
     dialogError(e);
   }
 }
-$("copy").onclick = () => {
-  chosen = selectedRoots([...selected.values()]);
-  $("move").checked = false;
+function openDestination(files, move = false) {
+  chosen = selectedRoots(files);
+  $("move").checked = move;
   $("move").onchange();
   $("destination").querySelector("output").textContent = "";
   $("destination").showModal();
   folders(path);
-};
+}
+$("copy").onclick = () => openDestination([...selected.values()]);
 $("move").onchange = () => {
   const verb = $("move").checked ? "이동" : "복사";
   $("apply").textContent = verb;
@@ -1313,6 +1362,9 @@ let current,
 const encryptionToggle = $("fileEncryptionToggle");
 function renderEncryption() {
   const encrypted = current?.Encrypted;
+  $("encryptionState").textContent = typeof encrypted !== "boolean"
+    ? "확인 불가"
+    : encrypted ? "켜짐" : "꺼짐";
   encryptionToggle.disabled = typeof encrypted !== "boolean" || saving || !editForm.hidden;
   encryptionToggle.setAttribute("aria-checked", String(encrypted === true));
 }
@@ -1401,13 +1453,18 @@ function closeDetails(force = false) {
 }
 $("closeDetails").onclick = $("shade").onclick = () => closeDetails();
 document.addEventListener("keydown", (e) => {
-  if (
-    e.key === "Escape" &&
-    !detail.hidden &&
-    !document.querySelector("dialog[open]")
-  ) {
+  if (e.key !== "Escape" || e.isComposing || document.querySelector("dialog[open]")) return;
+  if (!detail.hidden) {
     e.preventDefault();
     closeDetails();
+  } else if (e.target === $("search")) {
+    if (!$("search").value) {
+      $("search").blur();
+      leaveMobile();
+    }
+  } else if (selected.size) {
+    $("clearSelection").click();
+    $("all").focus({ preventScroll: true });
   }
 });
 function showDetails(f, link) {
@@ -1435,7 +1492,7 @@ function showDetails(f, link) {
     media.src =
       secure.url("preview?" + new URLSearchParams({ path: f.Path, v: f.Version }));
     $("media").append(media);
-  } else $("media").append(icon("file"));
+  } else $("media").append(fileGlyph(f));
   const dot = f.Name.lastIndexOf(".");
   const extension =
     dot > 0 && dot < f.Name.length - 1 ? f.Name.slice(dot) : "없음";
@@ -1750,7 +1807,7 @@ function changed() {
   }, 80);
 }
 function disconnected() {
-  $("connection").textContent = "다시 연결 중…";
+  setConnection("다시 연결 중…");
 }
 secure.start(() => {
   setupSearch();
