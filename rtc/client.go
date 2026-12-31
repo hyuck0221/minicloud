@@ -75,28 +75,9 @@ func (p *Peer) connect() (*webrtc.PeerConnection, error) {
 	key := make([]byte, 16)
 	rand.Read(key)
 	id := hex.EncodeToString(key)
-	if _, e = p.endpoint.post(ctx, message{Op: "offer", ID: id, SDP: sdp}); e != nil {
+	answer, e := p.endpoint.exchange(ctx, message{Op: "offer", ID: id, SDP: sdp})
+	if e != nil || pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}) != nil {
 		return nil, ErrConnect
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, ErrConnect
-		case <-time.After(time.Second):
-		}
-		answer, e := p.endpoint.post(ctx, message{Op: "wait", ID: id})
-		if e != nil {
-			return nil, ErrConnect
-		}
-		if answer.SDP == "" {
-			continue
-		}
-		answer.ID = id
-		answer.Offer = hash([]byte(sdp))
-		if !answer.valid(p.endpoint.room) || pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP}) != nil {
-			return nil, ErrConnect
-		}
-		break
 	}
 	select {
 	case <-ctx.Done():

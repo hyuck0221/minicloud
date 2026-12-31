@@ -5,7 +5,7 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <application android:label="minicloud" android:icon="@drawable/cloud"
         android:allowBackup="false" android:dataExtractionRules="@xml/backup" android:usesCleartextTraffic="false"
-        android:networkSecurityConfig="@xml/network" android:theme="@style/AppTheme">
+        android:theme="@style/AppTheme">
         <activity android:name=".MainActivity" android:exported="true"
             android:resizeableActivity="true" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|uiMode">

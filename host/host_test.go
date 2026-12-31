@@ -49,7 +49,7 @@ func TestFiles(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			h := handler(s, defaultPort, "")
+			h := handler(s, defaultPort)
 			call := func(method, url string, body []byte, status int) *httptest.ResponseRecorder {
 				t.Helper()
 				r := httptest.NewRequest(method, "http://"+address+"/api/"+url, bytes.NewReader(body))
@@ -151,7 +151,7 @@ func TestFiles(t *testing.T) {
 			if e = s.loadTrash(); e != nil {
 				t.Fatal(e)
 			}
-			h = handler(s, defaultPort, "")
+			h = handler(s, defaultPort)
 			call("GET", "files?path=docs", nil, 400)
 			var list []deletedItem
 			if json.Unmarshal(call("GET", "trash", nil, 200).Body.Bytes(), &list) != nil || len(list) != 2 {
@@ -232,21 +232,21 @@ func TestAccessBoundary(t *testing.T) {
 	}
 	defer root.Close()
 	for _, tc := range []struct {
-		host, origin, proxy, site string
-		status                    int
+		host, origin, site string
+		status             int
 	}{
-		{address, "", "", "none", 200},
-		{address, "http://" + address, "", "same-origin", 200},
-		{address, "https://external.invalid", "", "", 403},
-		{address, "", "", "cross-site", 403},
-		{"unknown.invalid", "", "", "", 403},
-		{"private.invalid", "https://private.invalid", "private.invalid", "same-origin", 200},
+		{address, "", "none", 200},
+		{address, "http://" + address, "same-origin", 200},
+		{address, "https://external.invalid", "", 403},
+		{address, "", "cross-site", 403},
+		{"unknown.invalid", "", "", 403},
+		{"private.invalid", "https://private.invalid", "same-origin", 403},
 	} {
 		r := httptest.NewRequest("GET", "http://"+tc.host+"/api/files", nil)
 		r.Header.Set("Origin", tc.origin)
 		r.Header.Set("Sec-Fetch-Site", tc.site)
 		w := httptest.NewRecorder()
-		handler(Store{Root: root}, defaultPort, tc.proxy).ServeHTTP(w, r)
+		handler(Store{Root: root}, defaultPort).ServeHTTP(w, r)
 		if w.Code != tc.status {
 			t.Errorf("%v got %d", tc, w.Code)
 		}
@@ -259,7 +259,7 @@ func TestQueueAndMutations(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer root.Close()
-	h := handler(Store{Root: root}, defaultPort, "")
+	h := handler(Store{Root: root}, defaultPort)
 	call := func(method, u string, body []byte, status int) []byte {
 		t.Helper()
 		r := httptest.NewRequest(method, "http://"+address+"/api/"+u, bytes.NewReader(body))

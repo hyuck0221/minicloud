@@ -3,6 +3,7 @@ module minicloud/rtc
 go 1.27.1
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/pion/stun/v4 v4.0.1
 	github.com/pion/turn/v5 v5.1.5
 	github.com/pion/webrtc/v4 v4.2.32

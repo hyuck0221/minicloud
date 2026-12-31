@@ -8,6 +8,8 @@ window.minicloudRTC = (() => {
     location.replace(origin + "/" + (room ? location.hash : ""));
     return;
   }
+  // A pasted room link can change only the fragment in the current tab.
+  window.addEventListener("hashchange", () => location.reload());
   const bytes = (s) => new TextEncoder().encode(s);
   const decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   const digest = async (data) =>
@@ -33,17 +35,39 @@ window.minicloudRTC = (() => {
     const timer = setTimeout(() => controller.abort(), 45000);
     const signal = controller.signal;
     const id = crypto.randomUUID().replaceAll("-", "");
-    async function post(op, sdp) {
-      const res = await fetch("/api/signal", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ op, room, id, sdp }),
-        signal,
-        redirect: "error",
-        credentials: "omit",
+    function negotiate(sdp) {
+      return new Promise((resolve, reject) => {
+        const url = new URL("/api/signal", location.origin);
+        url.protocol = local ? "ws:" : "wss:";
+        const socket = new WebSocket(url, "mc1.peer." + room);
+        function finish(answer) {
+          signal.removeEventListener("abort", abort);
+          socket.onclose =
+            socket.onerror =
+            socket.onmessage =
+            socket.onopen =
+              null;
+          socket.close();
+          if (answer) resolve(answer);
+          else reject(failure());
+        }
+        const abort = () => finish();
+        socket.onopen = () =>
+          socket.send(JSON.stringify({ op: "offer", id, sdp }));
+        socket.onclose = socket.onerror = abort;
+        socket.onmessage = ({ data }) => {
+          try {
+            if (typeof data !== "string" || data.length > 65536) return abort();
+            const answer = JSON.parse(data);
+            if (answer.op !== "answer" || answer.id !== id) return abort();
+            finish(answer);
+          } catch {
+            abort();
+          }
+        };
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
       });
-      if (!res.ok) throw failure();
-      return res.json();
     }
     try {
       const control = pc.createDataChannel("control");
@@ -52,12 +76,7 @@ window.minicloudRTC = (() => {
       while (pc.iceGatheringState !== "complete" && Date.now() < until)
         await pause(100);
       const offer = pc.localDescription.sdp;
-      await post("offer", offer);
-      let reply;
-      do {
-        await pause(1000);
-        reply = await post("wait");
-      } while (!reply.sdp);
+      const reply = await negotiate(offer);
       const raw = decode(reply.pub);
       const key = await crypto.subtle.importKey(
         "raw",

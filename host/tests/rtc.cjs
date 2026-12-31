@@ -1,4 +1,4 @@
-// Exercise the real deployable mailbox with an isolated Redis Unix socket.
+// Exercise WebSockets and Durable Objects with the local Workers runtime.
 // No cloud services, real user profile, browser credentials or public listener.
 const { spawn, execFileSync } = require("node:child_process");
 const { once } = require("node:events");
@@ -13,75 +13,13 @@ const { randomBytes, createHash } = require("node:crypto");
 const root = path.resolve(__dirname, "../../../minicloud-signaling-server");
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "minicloud-test-"));
 async function run() {
-  const { signal } = await import(root + "/lib/mailbox.js");
-  const headers = JSON.parse(fs.readFileSync(root + "/vercel.json")).headers[0]
-    .headers;
-  const socket = temp + "/db";
-  const redis = spawn("redis-server", [
-    "--port",
-    "0",
-    "--unixsocket",
-    socket,
-    "--save",
-    "",
-    "--dir",
-    temp,
-  ]);
-  const command = async (args) =>
-    JSON.parse(
-      execFileSync("redis-cli", ["-s", socket, "--json", ...args], {
-        encoding: "utf8",
-      }),
-    );
-  let host,
-    browser,
-    server,
-    state,
-    leaked = false;
+  const { startWorker } = await import(root + "/test/local.mjs");
+  let worker = await startWorker();
+  const { origin } = worker;
+  const hosts = [];
+  let browser;
+  let leaked = false;
   try {
-    for (let i = 0; i < 50 && !fs.existsSync(socket); i++)
-      await new Promise((r) => setTimeout(r, 50));
-    assert(fs.existsSync(socket));
-    server = http
-      .createServer(async (req, res) => {
-        for (const { key, value } of headers) res.setHeader(key, value);
-        const file = req.url === "/" ? "/index.html" : req.url;
-        if (file === "/api/signal" && req.method === "POST") {
-          let raw = "";
-          for await (const chunk of req) raw += chunk;
-          const data = JSON.parse(raw);
-          if (!state?.Room && data.op !== "take") throw Error("missing Room");
-          const [status, payload] = await signal(
-            data,
-            state?.Room || data.room,
-            command,
-          );
-          res.writeHead(status, { "content-type": "application/json" });
-          res.end(JSON.stringify(payload || {}));
-          return;
-        }
-        if (
-          !/^\/[a-z.]+$/.test(file) ||
-          !fs.existsSync(root + "/public" + file)
-        ) {
-          leaked = true;
-          res.writeHead(404);
-          res.end();
-          return;
-        }
-        const types = {
-          js: "text/javascript",
-          css: "text/css",
-          html: "text/html",
-          svg: "image/svg+xml",
-          webp: "image/webp",
-        };
-        res.writeHead(200, { "content-type": types[file.split(".").pop()] });
-        res.end(fs.readFileSync(root + "/public" + file));
-      })
-      .listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const origin = "http://127.0.0.1:" + server.address().port;
     const binary = path.join(temp, "minicloud-server");
     execFileSync(
       "go",
@@ -96,35 +34,50 @@ async function run() {
       ],
       { cwd: path.resolve(__dirname, "..") },
     );
-    const local = http.createServer().listen(0, "127.0.0.1");
-    await once(local, "listening");
-    const Port = local.address().port;
-    local.close();
-    fs.mkdirSync(temp + "/storage");
-    host = spawn(binary, [temp], { stdio: ["pipe", "pipe", "inherit"] });
-    const lines = readline.createInterface({ input: host.stdout });
-    lines.on("line", (line) => {
-      state = JSON.parse(line);
-    });
-    host.stdin.write(
-      JSON.stringify({
-        Path: temp + "/storage",
-        Port,
-        Encrypted: true,
-        Signal: origin,
-      }) + "\n",
-    );
-    await once(lines, "line");
-    assert(!state.Error, state.Error);
-    assert.equal(state.WebRTCURL, origin + "/#rtc=" + state.Room);
+    async function startHost(dir) {
+      const local = http.createServer().listen(0, "127.0.0.1");
+      await once(local, "listening");
+      const Port = local.address().port;
+      local.close();
+      fs.mkdirSync(dir + "/storage", { recursive: true });
+      const child = spawn(binary, [dir], {
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      hosts.push(child);
+      const lines = readline.createInterface({ input: child.stdout });
+      lines.on("line", (line) => {
+        child.state = JSON.parse(line);
+      });
+      child.stdin.write(
+        JSON.stringify({
+          Path: dir + "/storage",
+          Port,
+          Encrypted: true,
+          Signal: origin,
+        }) + "\n",
+      );
+      for (let i = 0; i < 200 && !child.state?.Signaling; i++) {
+        if (child.state?.Error) throw Error(child.state.Error);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert(child.state?.Signaling);
+      assert.equal(child.state.WebRTCURL, origin + "/#rtc=" + child.state.Room);
+      return child;
+    }
+    const host = await startHost(temp);
+    const second = await startHost(temp + "/second");
+    assert.notEqual(host.state.Room, second.state.Room);
     browser = await chromium.launch({ channel: "chrome" });
     const page = await browser.newPage();
-    page.setDefaultTimeout(30000);
+    page.setDefaultTimeout(50000);
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/api/")) leaked = true;
+    });
     page.on("pageerror", (e) => console.log("page error", e.message));
     page.on("console", (msg) => {
       if (msg.type() === "error") console.log(msg.text().slice(0, 180));
     });
-    await page.goto(state.WebRTCURL);
+    await page.goto(host.state.WebRTCURL);
     assert.equal(
       await page.evaluate(
         async () =>
@@ -132,18 +85,18 @@ async function run() {
       ),
       401,
     );
-    const pair = async (Action) => {
+    const pair = async (Action, target = host) => {
       await page.click("#pairButton");
       await page.locator("#pairCode").waitFor();
       const code = await page.textContent("#pairCode");
       for (
         let i = 0;
-        !state.Pending?.some((p) => p.Code === code) && i < 100;
+        !target.state.Pending?.some((p) => p.Code === code) && i < 100;
         i++
       )
         await page.waitForTimeout(50);
-      const ID = state.Pending.find((p) => p.Code === code).ID;
-      host.stdin.write(JSON.stringify({ Action, ID }) + "\n");
+      const ID = target.state.Pending.find((p) => p.Code === code).ID;
+      target.stdin.write(JSON.stringify({ Action, ID }) + "\n");
     };
     await pair("deny");
     await page.locator("#retryPair").waitFor();
@@ -182,10 +135,33 @@ async function run() {
     console.log(
       "PASS multi-chunk encrypted upload and streamed browser download",
     );
+    async function waitForSignaling(ready) {
+      for (
+        let i = 0;
+        i < 200 && hosts.some((h) => h.state.Signaling !== ready);
+        i++
+      )
+        await page.waitForTimeout(100);
+      assert(hosts.every((h) => h.state.Signaling === ready));
+    }
+    await worker.close();
+    await waitForSignaling(false);
+    assert.equal(
+      await page.evaluate(
+        async () =>
+          (await fetch(secure.url("archive?item=rtc-sample.bin"))).status,
+      ),
+      200,
+    );
+    worker = await startWorker(Number(new URL(origin).port));
+    await waitForSignaling(true);
+    console.log(
+      "PASS signaling outage, existing peer transfer and automatic host reconnect",
+    );
     if (process.env.RTC_EMULATOR) {
       const serial = process.env.RTC_EMULATOR;
       assert(/^emulator-\d+$/.test(serial));
-      const port = "tcp:" + server.address().port;
+      const port = "tcp:" + new URL(origin).port;
       execFileSync("adb", ["-s", serial, "reverse", port, port]);
       try {
         const child = spawn(
@@ -200,7 +176,7 @@ async function run() {
             "-r",
             "-e",
             "origin",
-            state.WebRTCURL,
+            host.state.WebRTCURL,
             "-e",
             "digest",
             createHash("sha256").update(original).digest("hex"),
@@ -215,11 +191,11 @@ async function run() {
           if (code) {
             for (
               let i = 0;
-              !state.Pending?.some((p) => p.Code === code[1]) && i < 100;
+              !host.state.Pending?.some((p) => p.Code === code[1]) && i < 100;
               i++
             )
               await page.waitForTimeout(50);
-            const ID = state.Pending.find((p) => p.Code === code[1]).ID;
+            const ID = host.state.Pending.find((p) => p.Code === code[1]).ID;
             host.stdin.write(JSON.stringify({ Action: "approve", ID }) + "\n");
           } else if (line.includes("rtc=passed")) passed = true;
           else console.log(line);
@@ -240,7 +216,24 @@ async function run() {
     });
     assert.deepEqual(zip, [80, 75, 3, 4]);
     console.log("PASS streamed ZIP");
-    await page.reload();
+    // Both links share an origin, but each host must authorize this browser.
+    await page.goto(second.state.WebRTCURL);
+    await page.locator("#pairButton").waitFor();
+    assert.equal(
+      await page.evaluate(() => minicloudRTC.room),
+      second.state.Room,
+    );
+    await pair("approve", second);
+    await page.locator("#app").waitFor();
+    await page.locator(".empty").first().waitFor();
+    assert.equal(
+      await page.getByText("rtc-sample.bin", { exact: true }).count(),
+      0,
+    );
+    console.log(
+      "PASS two hosts, same tab, independent approval and file lists",
+    );
+    await page.goto(host.state.WebRTCURL);
     await page
       .locator(".item")
       .filter({ hasText: "rtc-sample.bin" })
@@ -249,7 +242,7 @@ async function run() {
     host.stdin.write(
       JSON.stringify({
         Action: "revoke",
-        ID: state.Devices.find((d) => d.Remember).ID,
+        ID: host.state.Devices.find((d) => d.Remember).ID,
       }) + "\n",
     );
     await page.locator("#retryPair").waitFor();
@@ -260,9 +253,8 @@ async function run() {
     );
   } finally {
     if (browser) await browser.close();
-    if (host) host.stdin.end();
-    server?.close();
-    redis.kill();
+    for (const child of hosts) child.stdin.end();
+    await worker.close();
   }
 }
 run().catch((e) => {

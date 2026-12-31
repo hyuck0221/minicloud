@@ -389,7 +389,7 @@ const secure = (() => {
   }
   async function worker() {
     if (!cryptoAPI || !navigator.serviceWorker)
-      throw Error("로컬 주소 또는 신뢰할 수 있는 HTTPS 주소로 접속하세요.");
+      throw Error("Mac의 로컬 주소 또는 WebRTC 외부 주소로 접속하세요.");
     const sw = navigator.serviceWorker;
     await sw.register("/secure.js");
     const registration = await sw.ready;

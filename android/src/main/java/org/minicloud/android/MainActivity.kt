@@ -33,9 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.*
 import java.security.KeyStore
-import javax.net.ssl.SSLException
 import kotlinx.coroutines.*
-import okhttp3.HttpUrl.Companion.toHttpUrl
 
 val Blue = Color(0xff1760ee)
 val Ink = Color(0xff191c22)
@@ -48,7 +46,6 @@ val Green = Color(0xff007858)
 
 fun Exception.explain() =
     when (this) {
-        is SSLException -> "인증서를 확인할 수 없습니다. Mac 주소, CA 설치와 기기 시간을 확인하세요."
         is java.io.IOException -> "Mac과 연결할 수 없습니다. 네트워크와 서버 상태를 확인하세요."
         is java.security.GeneralSecurityException -> "기기의 잠금 설정과 등록 키를 확인하세요."
         else -> message ?: "처리하지 못했습니다. 다시 시도하세요."
@@ -99,7 +96,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (prefs.getBoolean("manual:$address", false)) error = approvalMessage
+        if (address.isNotEmpty() && origin() == null) {
+            address = ""
+            error = "Mac에서 WebRTC를 켜고 외부 주소를 복사해 다시 등록하세요."
+        } else if (prefs.getBoolean("manual:$address", false)) error = approvalMessage
         else if (prefs.contains("host:$address")) connect(true, false)
     }
 
@@ -127,33 +127,13 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    fun origin(): String? =
-        runCatching {
-                val raw = address.trim()
-                val u = (if ("://" in raw) raw else "https://$raw").toHttpUrl()
-                require(
-                    u.isHttps &&
-                        u.encodedPath == "/" &&
-                        u.username.isEmpty() &&
-                        u.password.isEmpty() &&
-                        u.query == null &&
-                        !raw.contains('@')
-                )
-                if (u.host == "minicloud.hshim.dev") {
-                    require(u.port == 443 && u.encodedFragment.orEmpty().matches(Regex("rtc=[A-Za-z0-9_-]{43}")))
-                    u.toString()
-                } else {
-                    require(u.fragment == null)
-                    u.toString().removeSuffix("/")
-                }
-            }
-            .getOrNull()
+    fun origin(): String? = address.trim().takeIf { webRTCLink.matches(it) }
 
     fun connect(remember: Boolean, qr: Boolean) {
         val host =
             origin()
                 ?: run {
-                    error = "Mac에서 복사한 WebRTC 외부 주소 전체 또는 직접 HTTPS 주소를 입력하세요."
+                    error = "Mac에서 복사한 WebRTC 외부 주소 전체를 입력하세요."
                     return
                 }
         address = host
@@ -217,7 +197,7 @@ class MainActivity : ComponentActivity() {
                 if (connecting) {
                     val waiting = code.isNotEmpty()
                     Text(
-                        if (waiting) "Mac에서 승인해 주세요" else if (host?.contains("#rtc=") == true) "WebRTC로 연결 중" else "Mac에 연결 중",
+                        if (waiting) "Mac에서 승인해 주세요" else "WebRTC로 연결 중",
                         fontSize = 27.sp,
                         lineHeight = 36.sp,
                         fontWeight = FontWeight.Bold,
@@ -258,7 +238,7 @@ class MainActivity : ComponentActivity() {
                         letterSpacing = (-.5).sp,
                     )
                     Text(
-                        "Mac의 HTTPS 주소 또는 WebRTC 외부 주소를 붙여 넣으세요.",
+                        "Mac에서 복사한 WebRTC 외부 주소를 붙여 넣으세요.",
                         Modifier.padding(top = 8.dp, bottom = 24.dp),
                         fontSize = 15.sp,
                         lineHeight = 23.sp,
@@ -375,8 +355,8 @@ class MainActivity : ComponentActivity() {
                         Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Text("Mac에서 minicloud를 실행하고 이 기기에서 접속할 수 있는 HTTPS 주소를 확인하세요.")
-                        Text("자체 인증서를 쓴다면 Mac에서 내보낸 CA 인증서를 먼저 확인한 뒤 Android 설정에서 설치하세요.")
+                        Text("Mac에서 설정 → 설정 변경 → WebRTC 외부 접속을 켜고 저장한 뒤 서버를 재시작하세요.")
+                        Text("홈에서 ‘외부 주소 복사’를 누르고 #rtc= 부분을 포함한 전체 주소를 붙여 넣으세요.")
                         Text("처음 연결할 때는 Mac의 ‘연결 기기’에서 번호가 일치하는지 확인한 뒤 승인하세요.")
                     }
                 },

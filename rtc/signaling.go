@@ -3,17 +3,13 @@
 package rtc
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -21,6 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
 )
@@ -36,7 +34,7 @@ func ValidOrigin(origin string) bool {
 	if origin == SignalingOrigin {
 		return true
 	}
-	// Isolated WebRTC integration tests run a local mailbox.
+	// Isolated WebRTC integration tests run a local Worker.
 	u, e := url.Parse(origin)
 	if e != nil || u.Hostname() == "" || u.User != nil || origin != u.Scheme+"://"+u.Host {
 		return false
@@ -55,18 +53,17 @@ func Room(k *ecdsa.PublicKey) string {
 
 type message struct {
 	Op    string `json:"op,omitempty"`
-	Room  string `json:"room,omitempty"`
+	Nonce string `json:"nonce,omitempty"`
 	ID    string `json:"id,omitempty"`
 	SDP   string `json:"sdp,omitempty"`
-	Time  int64  `json:"time,omitempty"`
 	Offer string `json:"offer,omitempty"`
 	Pub   string `json:"pub,omitempty"`
 	Sig   string `json:"sig,omitempty"`
 }
 
 func (m message) digest() [32]byte {
-	if m.Op == "take" {
-		return sha256.Sum256(fmt.Appendf(nil, domain+"take\n%d", m.Time))
+	if m.Op == "host" {
+		return sha256.Sum256([]byte(domain + "host\n" + m.Nonce))
 	}
 	return sha256.Sum256([]byte(domain + "answer\n" + m.ID + "\n" + m.Offer + "\n" + m.SDP))
 }
@@ -119,25 +116,65 @@ type endpoint struct {
 	relayOnly    bool
 }
 
-func (s endpoint) post(ctx context.Context, m message) (message, error) {
-	m.Room = s.room
-	p, _ := json.Marshal(m)
-	req, e := http.NewRequestWithContext(ctx, "POST", s.origin+"/api/signal", bytes.NewReader(p))
-	if e != nil {
-		return message{}, ErrConnect
+func (s endpoint) dial(ctx context.Context, role string) (*websocket.Conn, error) {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(s.room)
+	if !ValidOrigin(s.origin) || err != nil || len(raw) != 32 || len(s.room) != 43 {
+		return nil, ErrConnect
 	}
-	req.Header.Set("Content-Type", "application/json")
-	res, e := httpClient.Do(req)
-	if e != nil {
-		return message{}, ErrConnect
+	protocol := "mc1." + role + "." + s.room
+	conn, _, err := websocket.Dial(ctx, s.origin+"/api/signal", &websocket.DialOptions{
+		HTTPClient: httpClient, Subprotocols: []string{protocol},
+	})
+	if err != nil {
+		return nil, ErrConnect
 	}
-	defer res.Body.Close()
-	var out message
-	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&out) != nil {
-		return message{}, ErrConnect
+	if conn.Subprotocol() != protocol {
+		conn.CloseNow()
+		return nil, ErrConnect
 	}
-	return out, nil
+	conn.SetReadLimit(65536)
+	return conn, nil
 }
+
+func (s endpoint) openHost(ctx context.Context, key *ecdsa.PrivateKey) (*websocket.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	conn, err := s.dial(ctx, "host")
+	if err != nil {
+		return nil, err
+	}
+	var challenge, ready message
+	if wsjson.Read(ctx, conn, &challenge) != nil || challenge.Op != "challenge" || len(challenge.Nonce) != 36 {
+		conn.CloseNow()
+		return nil, ErrConnect
+	}
+	proof := message{Op: "host", Nonce: challenge.Nonce}
+	if proof.sign(key) != nil || wsjson.Write(ctx, conn, proof) != nil ||
+		wsjson.Read(ctx, conn, &ready) != nil || ready.Op != "ready" {
+		conn.CloseNow()
+		return nil, ErrConnect
+	}
+	return conn, nil
+}
+
+func (s endpoint) exchange(ctx context.Context, offer message) (message, error) {
+	conn, err := s.dial(ctx, "peer")
+	if err != nil {
+		return message{}, err
+	}
+	defer conn.CloseNow()
+	var answer message
+	if wsjson.Write(ctx, conn, offer) != nil || wsjson.Read(ctx, conn, &answer) != nil ||
+		answer.Op != "answer" || answer.ID != offer.ID {
+		return message{}, ErrConnect
+	}
+	answer.Offer = hash([]byte(offer.SDP))
+	if !answer.valid(s.room) {
+		return message{}, ErrConnect
+	}
+	return answer, nil
+}
+
 func (s endpoint) peer() (*webrtc.PeerConnection, error) {
 	config := webrtc.Configuration{}
 	if !strings.HasPrefix(s.origin, "http://127.0.0.1:") {
@@ -167,36 +204,67 @@ func gather(ctx context.Context, pc *webrtc.PeerConnection, local webrtc.Session
 func Listen(ctx context.Context, origin string, key *ecdsa.PrivateKey, relay *Relay, handler http.Handler, status func(bool)) {
 	s := endpoint{origin: origin, room: Room(&key.PublicKey), relay: relay}
 	slots := make(chan struct{}, 12)
-	delay := time.Duration(0)
-	for {
+	delay := time.Second
+	for ctx.Err() == nil {
+		conn, err := s.openHost(ctx, key)
+		if err == nil {
+			status(true)
+			start := time.Now()
+			s.receive(ctx, key, conn, slots, handler)
+			if time.Since(start) >= time.Minute {
+				delay = time.Second
+			}
+		}
+		status(false)
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(delay):
 		}
-		req := message{Op: "take", Time: time.Now().Unix()}
-		if req.sign(key) != nil {
+		delay = min(30*time.Second, delay*2)
+	}
+}
+
+func (s endpoint) receive(parent context.Context, key *ecdsa.PrivateKey, conn *websocket.Conn, slots chan struct{}, handler http.Handler) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	defer conn.CloseNow()
+	// Protocol pings detect broken idle links without waking the Durable Object.
+	go func() {
+		ticker := time.NewTicker(45 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				wait, stop := context.WithTimeout(ctx, 10*time.Second)
+				err := conn.Ping(wait)
+				stop()
+				if err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	for {
+		var offer message
+		if wsjson.Read(ctx, conn, &offer) != nil {
 			return
 		}
-		offer, e := s.post(ctx, req)
-		status(e == nil)
-		delay = 8 * time.Second
-		if e != nil {
-			delay = 25 * time.Second
-			continue
-		}
-		if len(offer.ID) != 32 || offer.SDP == "" {
+		if offer.Op != "offer" || len(offer.ID) != 32 || offer.SDP == "" || len(offer.SDP) > 30000 {
 			continue
 		}
 		select {
 		case slots <- struct{}{}:
-			go func() { defer func() { <-slots }(); s.serve(ctx, key, offer, handler) }()
+			// Established data channels live independently of signaling reconnects.
+			go func() { defer func() { <-slots }(); s.serve(parent, key, offer, handler, conn) }()
 		default:
 		}
-		delay = time.Second
 	}
 }
-func (s endpoint) serve(parent context.Context, key *ecdsa.PrivateKey, offer message, h http.Handler) {
+func (s endpoint) serve(parent context.Context, key *ecdsa.PrivateKey, offer message, h http.Handler, conn *websocket.Conn) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	pc, e := s.peer()
@@ -256,7 +324,10 @@ func (s endpoint) serve(parent context.Context, key *ecdsa.PrivateKey, offer mes
 	if answer.sign(key) != nil {
 		return
 	}
-	if _, e = s.post(ctx, answer); e != nil {
+	send, stop := context.WithTimeout(ctx, 8*time.Second)
+	e = wsjson.Write(send, conn, answer)
+	stop()
+	if e != nil {
 		return
 	}
 	select {

@@ -16,10 +16,6 @@ import (
 //go:embed web/*
 var assets embed.FS
 
-func fileAPI(s Store, port int, proxyHost string, changes *updates, auth *devices) http.Handler {
-	return webHandler(port, proxyHost, authenticatedFiles(s, changes, auth))
-}
-
 func authenticatedFiles(s Store, changes *updates, auth *devices) http.Handler {
 	routes := fileRoutes(s, changes)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,17 +52,13 @@ func authenticatedFiles(s Store, changes *updates, auth *devices) http.Handler {
 		routes.ServeHTTP(w, r)
 	})
 }
-func webHandler(port int, proxyHost string, next http.Handler) http.Handler {
+func webHandler(port int, next http.Handler) http.Handler {
 	address := loopback(port)
 	localhost := "localhost:" + strconv.Itoa(port)
 	if port == 80 {
 		address = "127.0.0.1"
 		localhost = "localhost"
 	}
-	return browserHandler(address, localhost, proxyHost, next)
-}
-
-func browserHandler(address, localhost, httpsHost string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
@@ -74,20 +66,14 @@ func browserHandler(address, localhost, httpsHost string, next http.Handler) htt
 		h.Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("Referrer-Policy", "no-referrer")
 		// Reject arbitrary DNS names even when they resolve to loopback.
-		local := address != "" && (r.Host == address || r.Host == localhost)
-		trustedHTTPS := httpsHost != "" && strings.EqualFold(httpsHost, r.Host)
-		if !local && !trustedHTTPS {
+		if r.Host != address && r.Host != localhost {
 			http.Error(w, "허용되지 않는 호스트입니다.", 403)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			origin := r.Header.Get("Origin")
 			site := r.Header.Get("Sec-Fetch-Site")
-			scheme := "http://"
-			if !local {
-				scheme = "https://"
-			}
-			if (origin != "" && origin != scheme+r.Host) || (site != "" && site != "same-origin" && site != "none") {
+			if (origin != "" && origin != "http://"+r.Host) || (site != "" && site != "same-origin" && site != "none") {
 				http.Error(w, "다른 사이트에서 파일에 접근할 수 없습니다.", 403)
 				return
 			}

@@ -40,18 +40,17 @@ type Metadata struct {
 	Fingerprint string
 }
 type Config struct {
-	Signal string `json:",omitempty"`
+	needsRewrite bool
+	Signal       string `json:",omitempty"`
 	Metadata
-	Path   string
-	Port   int
-	Direct *DirectHTTPS `json:",omitempty"`
+	Path string
+	Port int
 }
 type Setup struct {
 	Signal    string `json:",omitempty"`
 	Port      int
 	Path      string
 	Encrypted bool
-	Direct    *DirectHTTPS `json:",omitempty"`
 }
 type Store struct {
 	storageID string
@@ -118,9 +117,17 @@ func readConfig(dir *os.Root, s Setup) (Config, bool, error) {
 	raw, e := dir.ReadFile("config.json")
 	fresh := os.IsNotExist(e)
 	if fresh {
-		c = Config{Path: s.Path, Port: s.Port, Direct: s.Direct, Signal: s.Signal, Metadata: Metadata{Encrypted: s.Encrypted}}
-	} else if e != nil || json.Unmarshal(raw, &c) != nil {
-		return c, false, errors.New("저장된 설정을 읽을 수 없습니다. config.json을 확인하세요.")
+		c = Config{Path: s.Path, Port: s.Port, Signal: s.Signal, Metadata: Metadata{Encrypted: s.Encrypted}}
+	} else {
+		// Drop legacy listener settings only after the storage opens successfully.
+		stored := struct {
+			*Config
+			Direct json.RawMessage
+		}{Config: &c}
+		if e != nil || json.Unmarshal(raw, &stored) != nil {
+			return c, false, errors.New("저장된 설정을 읽을 수 없습니다. config.json을 확인하세요.")
+		}
+		c.needsRewrite = stored.Direct != nil
 	}
 	if c.Port == 0 {
 		c.Port = defaultPort
@@ -146,14 +153,13 @@ func candidate(old Config, next Setup) (Config, bool, error) {
 			return old, false, errors.New("암호화 방식을 바꾸려면 다른 빈 폴더를 선택하세요.")
 		}
 		old.Port = next.Port
-		old.Direct = next.Direct
 		old.Signal = next.Signal
 		return old, false, nil
 	}
 	if overlap(next.Path, old.Path) {
 		return old, false, errors.New("기존 저장소와 겹치지 않는 폴더를 선택하세요.")
 	}
-	return Config{Path: next.Path, Port: next.Port, Direct: next.Direct, Signal: next.Signal, Metadata: Metadata{Encrypted: next.Encrypted}}, true, nil
+	return Config{Path: next.Path, Port: next.Port, Signal: next.Signal, Metadata: Metadata{Encrypted: next.Encrypted}}, true, nil
 }
 func openStore(c Config, fresh bool) (Config, Store, error) {
 	if fresh {
@@ -274,19 +280,11 @@ type running struct {
 	Config
 	store    Store
 	listener net.Listener
-	direct   *directServer
 	warning  string
 }
 
-func (a running) closeListeners() {
-	a.listener.Close()
-	if a.direct != nil {
-		a.direct.listener.Close()
-	}
-}
-
 func (a running) close() {
-	a.closeListeners()
+	a.listener.Close()
 	a.store.closeAll()
 }
 
@@ -306,21 +304,16 @@ func activate(dir *os.Root, c Config, fresh, apply bool) (running, error) {
 		return running{}, fmt.Errorf("%d 포트를 열 수 없습니다. 포트를 변경하거나 사용 중인 앱을 종료하세요.", c.Port)
 	}
 	a := running{listener: l}
-	if c.Direct != nil {
-		a.direct, e = openDirectHTTPS(*c.Direct, c.Port, c.Path, dir.Name())
-		if e != nil {
-			a.closeListeners()
-			return running{}, e
-		}
-	}
 	previousFingerprint := c.Fingerprint
 	c, store, e := openStore(c, fresh)
 	if e != nil {
-		a.closeListeners()
+		a.listener.Close()
 		return running{}, e
 	}
+	rewrite := c.needsRewrite || previousFingerprint != c.Fingerprint || previousSignal != c.Signal
+	c.needsRewrite = false
 	a.Config, a.store = c, store
-	if apply || (!fresh && (previousFingerprint != c.Fingerprint || previousSignal != c.Signal)) {
+	if apply || (!fresh && rewrite) {
 		e = replaceJSON(dir, "config.json", c)
 	} else if fresh {
 		e = save(dir, "config.json", c)
@@ -413,7 +406,7 @@ func run() error {
 		})
 	}
 	go func() {
-		defer a.closeListeners()
+		defer a.listener.Close()
 		for {
 			var cmd decision
 			if dec.Decode(&cmd) != nil {
@@ -423,12 +416,6 @@ func run() error {
 		}
 	}()
 	go func() {
-		directURL := ""
-		var trust *browserTrust
-		if a.direct != nil {
-			directURL = "https://" + a.direct.authority + "/"
-			trust = a.direct.trust
-		}
 		for {
 			var st syscall.Statfs_t
 			if syscall.Statfs(c.Path, &st) == nil {
@@ -444,7 +431,7 @@ func run() error {
 						json.NewEncoder(os.Stdout).Encode(map[string]any{
 							"WebRTCURL": remote, "Room": room, "Signaling": ready.Load(), "TURN": hasRelay,
 							"Pending": pending, "Devices": registered, "Notice": notice,
-							"Files": count, "Port": c.Port, "DirectURL": directURL, "Trust": trust, "Warning": a.warning,
+							"Files": count, "Port": c.Port, "Warning": a.warning,
 							"Path": c.Path, "Encrypted": c.Encrypted, "Used": used, "Total": st.Blocks * uint64(st.Bsize), "Free": st.Bavail * uint64(st.Bsize),
 						})
 						select {
@@ -466,19 +453,12 @@ func run() error {
 			}
 		}
 	}()
-	server := func(handler http.Handler) *http.Server {
-		return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
+	srv := &http.Server{
+		Handler:           webHandler(c.Port, routes),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       time.Minute,
+		ErrorLog:          log.New(io.Discard, "", 0),
 	}
-	if a.direct != nil {
-		https := server(browserHandler("", "", a.direct.authority, routes))
-		https.TLSConfig = a.direct.tls
-		defer https.Close()
-		go func() {
-			https.ServeTLS(a.direct.listener, "", "")
-			l.Close()
-		}()
-	}
-	srv := server(webHandler(c.Port, os.Getenv("MINICLOUD_PROXY_HOST"), routes))
 	defer srv.Close()
 	srv.Serve(l)
 	return nil

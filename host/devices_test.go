@@ -19,11 +19,11 @@ import (
 )
 
 // Existing storage tests call the inner routes. Device tests use the production handler.
-func handler(s Store, port int, proxyHost string) http.Handler {
-	return serveFiles(s, port, proxyHost, &updates{next: make(chan struct{})})
+func handler(s Store, port int) http.Handler {
+	return serveFiles(s, port, &updates{next: make(chan struct{})})
 }
-func serveFiles(s Store, port int, proxyHost string, changes *updates) http.Handler {
-	return webHandler(port, proxyHost, fileRoutes(s, changes))
+func serveFiles(s Store, port int, changes *updates) http.Handler {
+	return webHandler(port, fileRoutes(s, changes))
 }
 
 func TestDeviceTransport(t *testing.T) {
@@ -46,7 +46,7 @@ func TestDeviceTransport(t *testing.T) {
 	rand.Read(secret)
 	s := &session{device: device{ID: "test"}, secret: secret, ctx: ctx, stop: stop, seen: map[string]int64{}, expires: time.Now().Add(time.Hour)}
 	auth.active["tab"] = s
-	h := fileAPI(Store{Root: root}, defaultPort, "", &updates{next: make(chan struct{})}, auth)
+	h := webHandler(defaultPort, authenticatedFiles(Store{Root: root}, &updates{next: make(chan struct{})}, auth))
 	do := func(body []byte, authHeader string, status int) {
 		t.Helper()
 		r := httptest.NewRequest("POST", "http://"+address+"/api/folder?name=private", bytes.NewReader(body))

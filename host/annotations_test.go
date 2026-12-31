@@ -40,7 +40,7 @@ func TestFileAnnotations(t *testing.T) {
 				}
 				return revision(i)
 			}
-			h := handler(s, defaultPort, "")
+			h := handler(s, defaultPort)
 			call := func(method, path string, body any, want int) *httptest.ResponseRecorder {
 				t.Helper()
 				data, err := json.Marshal(body)
@@ -82,7 +82,7 @@ func TestFileAnnotations(t *testing.T) {
 				t.Fatal(err)
 			}
 			call("POST", "change", operation{Action: "copy", Dest: "copies", Files: []ref{{"new.txt", version("new.txt")}}}, 204)
-			h = handler(s, defaultPort, "")
+			h = handler(s, defaultPort)
 			for _, file := range []string{"new.txt", "copies/new.txt"} {
 				var got annotations
 				body := call("GET", annotationURL(file), nil, 200).Body

@@ -44,12 +44,18 @@ data class Reply(val data: ByteArray, val status: Int, val headers: Headers) {
     fun list() = JSONArray(text()).objects()
 }
 
+internal val webRTCLink = Regex("""https://minicloud[.]hshim[.]dev/#rtc=[A-Za-z0-9_-]{43}""")
+
 class Client(val origin: String, private val prefs: SharedPreferences) {
     private val base = origin.substringBefore("/#rtc=")
-    private val peer = if (base == origin) null else Protocol.newPeer(base, origin.substringAfter("#rtc="))
+    init {
+        require(base != origin && origin.substringAfter("/#rtc=").matches(Regex("[A-Za-z0-9_-]{43}")))
+    }
+
+    private val peer = Protocol.newPeer(base, origin.substringAfter("/#rtc="))
     private val http =
         OkHttpClient.Builder()
-            .apply { peer?.let { addInterceptor(WebRTC(it)) } }
+            .addInterceptor(WebRTC(peer))
             .followRedirects(false)
             .retryOnConnectionFailure(false)
             .readTimeout(45, TimeUnit.SECONDS)
@@ -64,11 +70,10 @@ class Client(val origin: String, private val prefs: SharedPreferences) {
 
     fun close() {
         approval?.cancel()
-        // Closing an idle TLS socket may write close_notify. This must also run
-        // off the UI thread when the activity is already being destroyed.
+        // Peer shutdown may block while transfers are being cancelled.
         http.dispatcher.executorService.execute {
             http.dispatcher.cancelAll()
-            peer?.close()
+            peer.close()
             http.connectionPool.evictAll()
         }
     }

@@ -42,7 +42,7 @@ func TestMixedFileEncryption(t *testing.T) {
 			if err := root.WriteFile("legacy.txt", legacy.Bytes(), 0600); err != nil {
 				t.Fatal(err)
 			}
-			h := handler(s, defaultPort, "")
+			h := handler(s, defaultPort)
 			call := func(method, path string, body any, want int) []byte {
 				t.Helper()
 				data, _ := json.Marshal(body)

@@ -21,7 +21,9 @@ let kind = "",
   sort = "Name",
   direction = 1,
   items = [];
-const pinKey = "minicloud.categoryPins";
+const pinKey = window.minicloudRTC?.room
+  ? "minicloud.categoryPins." + window.minicloudRTC.room
+  : "minicloud.categoryPins";
 function readCategoryPins() {
   try {
     const saved = JSON.parse(localStorage.getItem(pinKey));

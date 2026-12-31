@@ -6,15 +6,15 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	"github.com/pion/turn/v5"
 )
 
@@ -75,59 +75,49 @@ func TestTURN(t *testing.T) {
 func testPeer(t *testing.T, relay *Relay) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	room := Room(&key.PublicKey)
-	offers := make(chan message, 1)
-	answers := make(chan message, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	data := bytes.Repeat([]byte("test-data"), 250000)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "test" {
+			http.Error(w, "denied", 401)
+			return
+		}
+		if r.Method != "POST" || r.Header.Get("Range") != "bytes=0-1" || r.RequestURI != "/api/preview?path=a%20b" {
+			t.Error("incorrect path or headers")
+		}
+		b, e := io.ReadAll(r.Body)
+		if e != nil || !bytes.Equal(b, data) {
+			t.Error("upload mismatch")
+		}
+		w.Header().Set("X-Test", "yes")
+		w.WriteHeader(206)
+		if _, e = w.Write(data); e != nil {
+			t.Error(e)
+		}
+	})
+	protocol := "mc1.peer." + room
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req, reply message
-		if r.URL.Path != "/api/signal" || json.NewDecoder(r.Body).Decode(&req) != nil || req.Room != room {
-			t.Error("unexpected HTTP request")
+		if r.URL.Path != "/api/signal" || r.Header.Get("Sec-WebSocket-Protocol") != protocol {
+			t.Error("unexpected handshake")
 			w.WriteHeader(400)
 			return
 		}
-		switch req.Op {
-		case "offer":
-			offers <- req
-		case "wait":
-			select {
-			case reply = <-answers:
-			case <-time.After(500 * time.Millisecond):
-			}
-		case "answer":
-			answers <- req
-		default:
-			t.Error("unexpected operation")
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
+		if err != nil {
+			t.Error(err)
+			return
 		}
-		json.NewEncoder(w).Encode(reply)
+		defer conn.CloseNow()
+		var offer message
+		if wsjson.Read(ctx, conn, &offer) != nil || offer.Op != "offer" {
+			t.Error("missing offer")
+			return
+		}
+		ep := endpoint{origin: "http://" + r.Host, room: room, relay: relay, relayOnly: relay != nil}
+		ep.serve(ctx, key, offer, handler, conn)
 	}))
 	defer server.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ep := endpoint{origin: server.URL, room: room, relay: relay, relayOnly: relay != nil}
-	data := bytes.Repeat([]byte("test-data"), 250000)
-	go func() {
-		select {
-		case offer := <-offers:
-			ep.serve(ctx, key, offer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "test" {
-					http.Error(w, "denied", 401)
-					return
-				}
-				if r.Method != "POST" || r.Header.Get("Range") != "bytes=0-1" || r.RequestURI != "/api/preview?path=a%20b" {
-					t.Error("incorrect path or headers")
-				}
-				b, e := io.ReadAll(r.Body)
-				if e != nil || !bytes.Equal(b, data) {
-					t.Error("upload mismatch")
-				}
-				w.Header().Set("X-Test", "yes")
-				w.WriteHeader(206)
-				if _, e = w.Write(data); e != nil {
-					t.Error(e)
-				}
-			}))
-		case <-ctx.Done():
-		}
-	}()
 	peer := NewPeer(server.URL, room)
 	defer peer.Close()
 	denied, e := peer.Fetch("/api/files", "GET", "", "", nil)

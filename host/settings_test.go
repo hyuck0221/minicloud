@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -87,7 +88,7 @@ func TestSettingsRestart(t *testing.T) {
 	if _, e := dir.Stat("pending.json"); !os.IsNotExist(e) {
 		t.Fatal("pending not cleared")
 	}
-	h := handler(a.store, a.Port, "")
+	h := handler(a.store, a.Port)
 	for _, tc := range []struct{ port, status int }{{busy, 200}, {port, 403}} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "http://"+loopback(tc.port)+"/api/health", nil))
@@ -196,5 +197,40 @@ func TestFixedSignalingOrigin(t *testing.T) {
 		if err != nil || next.Signal != tc.want || saved.Signal != tc.want || saved.ID != a.ID {
 			t.Fatalf("wrong signaling migration for %q: %v", tc.saved, err)
 		}
+	}
+}
+
+func TestRetiredListenerSettings(t *testing.T) {
+	dir, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	l, port := reservePort(t)
+	l.Close()
+	first, err := launch(dir, Setup{Path: t.TempDir(), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.close()
+	legacy := struct {
+		Config
+		Direct map[string]string
+	}{first.Config, map[string]string{"BindIP": "192.0.2.1", "Certificate": "/missing.pem"}}
+	if err := replaceJSON(dir, "config.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	next, err := launch(dir, Setup{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.close()
+	if next.Config != first.Config || next.Signal != "" || next.listener.Addr().String() != loopback(port) {
+		t.Fatal("upgrade changed storage or enabled remote access")
+	}
+	raw, err := dir.ReadFile("config.json")
+	var saved map[string]json.RawMessage
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved["Direct"] != nil {
+		t.Fatal("obsolete listener settings were not removed")
 	}
 }

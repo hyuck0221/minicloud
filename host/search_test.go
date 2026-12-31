@@ -20,7 +20,7 @@ func TestSearch(t *testing.T) {
 	defer root.Close()
 	s := Store{Root: root, trash: new(trashStore)}
 	u := &updates{next: make(chan struct{})}
-	h := serveFiles(s, defaultPort, "", u)
+	h := serveFiles(s, defaultPort, u)
 	for _, bounds := range []string{"min=5&max=5", "min=6&max=5", "min=-1&max=5"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "http://"+address+"/api/search?"+bounds, nil))
@@ -148,7 +148,7 @@ func TestLargeSearch(t *testing.T) {
 		}
 	}
 	u := &updates{next: make(chan struct{})}
-	h := serveFiles(s, defaultPort, "", u)
+	h := serveFiles(s, defaultPort, u)
 	for j := 0; j < 2; j++ {
 		start := time.Now()
 		_, count, changed, err := u.search.reconcile(s)
