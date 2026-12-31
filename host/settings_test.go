@@ -160,3 +160,41 @@ func TestLegacyPlainStoreGetsKey(t *testing.T) {
 		t.Fatalf("migrated config not persisted: %+v, %v", persisted, err)
 	}
 }
+
+func TestFixedSignalingOrigin(t *testing.T) {
+	dir, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	l, port := reservePort(t)
+	l.Close()
+	a, err := launch(dir, Setup{Path: t.TempDir(), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.close()
+	if a.Signal != "" {
+		t.Fatal("WebRTC enabled by default")
+	}
+	for _, tc := range []struct{ saved, want string }{
+		{"https://previous.example", "https://minicloud.hshim.dev"},
+		{"http://127.0.0.1:9000", "https://minicloud.hshim.dev"},
+		{"", ""},
+	} {
+		c := a.Config
+		c.Signal = tc.saved
+		if err := replaceJSON(dir, "config.json", c); err != nil {
+			t.Fatal(err)
+		}
+		next, err := launch(dir, Setup{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		next.close()
+		saved, _, err := readConfig(dir, Setup{})
+		if err != nil || next.Signal != tc.want || saved.Signal != tc.want || saved.ID != a.ID {
+			t.Fatalf("wrong signaling migration for %q: %v", tc.saved, err)
+		}
+	}
+}

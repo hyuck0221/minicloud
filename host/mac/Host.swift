@@ -1,7 +1,9 @@
 import AppKit
 import SwiftUI
+typealias ViewState<Value> = SwiftUI.State<Value>
 
 private let defaultPort = 47831
+private let signalingOrigin = "https://minicloud.hshim.dev"
 struct DirectHTTPS: Codable, Equatable {
   var BindIP = ""
   var Host = ""
@@ -15,6 +17,7 @@ struct ServerSettings: Codable, Equatable {
   var Encrypted: Bool
   var Port: Int?
   var Direct: DirectHTTPS?
+  var Signal: String?
   var port: Int { Port ?? defaultPort }
 }
 struct Device: Decodable {
@@ -25,7 +28,8 @@ struct Report: Decodable {
   let Pending, Devices: [Device]?
   let Notice: String?
   let Port, Files: Int?
-  let DirectURL: String?
+  let DirectURL, WebRTCURL, Room: String?
+  let Signaling, TURN: Bool?
   let Trust: BrowserTrust?
   let Warning: String?
   let Path: String?
@@ -36,6 +40,7 @@ struct Report: Decodable {
 @MainActor final class Host: ObservableObject {
   var url: URL { URL(string: "http://127.0.0.1:\(report?.Port ?? defaultPort)/")! }
   @Published var port = String(defaultPort)
+  @Published var rtcEnabled = false
   @Published var directEnabled = false
   @Published var direct = DirectHTTPS()
   @Published var editing = false
@@ -57,6 +62,7 @@ struct Report: Decodable {
       port = String(value.port)
       path = value.Path
       encrypted = value.Encrypted
+      rtcEnabled = !(value.Signal ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       directEnabled = value.Direct != nil
       direct = value.Direct ?? DirectHTTPS()
     }
@@ -99,7 +105,8 @@ struct Report: Decodable {
       https.Key = ""
     }
     return ServerSettings(
-      Path: path, Encrypted: encrypted, Port: port, Direct: directEnabled ? https : nil)
+      Path: path, Encrypted: encrypted, Port: port, Direct: directEnabled ? https : nil,
+      Signal: rtcEnabled ? signalingOrigin : nil)
   }
   func discard() {
     do {
@@ -111,7 +118,7 @@ struct Report: Decodable {
   func stage() {
     guard let next = validate() else { return }
     if let active, active.Path == path && active.Encrypted == encrypted
-      && active.port == next.port && active.Direct == next.Direct
+      && active.port == next.port && active.Direct == next.Direct && active.Signal == next.Signal
     {
       discard()
       return
@@ -313,7 +320,7 @@ struct Mark: Shape {
 
 struct Home: View {
   @ObservedObject var host: Host
-  @State private var showTrustGuide = false
+  @ViewState private var showTrustGuide = false
   private let panel = Color(nsColor: .textBackgroundColor)
   func cell<Content: View>(_ symbol: String, _ title: String, @ViewBuilder value: () -> Content)
     -> some View
@@ -422,8 +429,27 @@ struct Home: View {
         Button("브라우저에서 열기") { NSWorkspace.shared.open(host.url) }.buttonStyle(.borderedProminent)
           .disabled(!host.api || !host.web)
       }.padding(.horizontal, 20).frame(height: 76).background(panel)
+      if let url = state.WebRTCURL, !url.isEmpty, let room = state.Room {
+        HStack {
+          VStack(alignment: .leading, spacing: 5) {
+            Label(state.Signaling == true
+              ? (state.TURN == true ? "WebRTC · 대기 중 · TURN 설정됨" : "WebRTC · 직접 연결 대기 중")
+              : "WebRTC · 서버 설정 확인 중",
+                  systemImage: "antenna.radiowaves.left.and.right")
+            Text(state.Signaling == true ? url : "Vercel의 MINICLOUD_ROOM 설정과 Redis 연결을 확인하세요.")
+              .font(.caption).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(url)
+          }
+          Spacer()
+          Button("Room ID 복사") { copyRTC(room) }
+          Button("외부 주소 복사") { copyRTC(url) }.disabled(state.Signaling != true)
+        }.padding(.horizontal, 20).frame(height: 68).background(panel)
+      }
     }.background(Color(nsColor: .separatorColor)).clipShape(RoundedRectangle(cornerRadius: 10))
       .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+  }
+  func copyRTC(_ value: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(value, forType: .string)
   }
   func field<Content: View>(_ symbol: String, _ title: String, @ViewBuilder control: () -> Content)
     -> some View
@@ -474,6 +500,21 @@ struct Home: View {
         Spacer()
         Toggle("호스트 암호화", isOn: $host.encrypted).toggleStyle(.switch).labelsHidden().disabled(
           host.configured && !host.editing)
+      }
+      field("antenna.radiowaves.left.and.right", "WebRTC") {
+        Text("외부 접속").foregroundStyle(.secondary)
+        Spacer()
+        Toggle("WebRTC 외부 접속", isOn: $host.rtcEnabled).toggleStyle(.switch).labelsHidden()
+          .disabled(!canEditSettings)
+      }
+      if host.rtcEnabled {
+        field("link", "시그널링 서버") {
+          Text(signalingOrigin).textSelection(.enabled)
+          Spacer()
+          if let room = host.report?.Room { Button("Room ID 복사") { copyRTC(room) } }
+        }
+        Text("연결 정보와 IP가 시그널링 서버에 전달됩니다. 직접 연결이 차단된 네트워크에서는 사용할 수 없습니다.")
+          .font(.callout).foregroundStyle(.secondary).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(panel)
       }
       field("network", "직접 HTTPS") {
         Text(host.directEnabled ? "켜짐" : "꺼짐").foregroundStyle(.secondary)
@@ -555,8 +596,8 @@ struct Home: View {
       } else {
         Text(
           host.configured
-            ? "이 Mac에서 로그인 없이 파일을 읽고 쓸 수 있습니다."
-            : "빈 폴더 또는 기존 minicloud 저장소를 선택하세요. 로그인 없이 파일에 접근할 수 있습니다.\n암호화 설정은 새 업로드에 적용됩니다. 개별 파일은 웹 상세에서 바꿀 수 있습니다."
+            ? "파일 접근은 Mac 또는 등록된 Android 앱에서 승인합니다."
+            : "빈 폴더 또는 기존 minicloud 저장소를 선택하세요. 처음 연결하는 기기는 Mac에서 승인하세요.\n암호화 설정은 새 업로드에 적용됩니다. 개별 파일은 웹 상세에서 바꿀 수 있습니다."
         ).foregroundStyle(.secondary)
       }
       Divider()
@@ -599,7 +640,7 @@ struct Home: View {
         Label("서버가 중지되었습니다. 설정에서 다시 시도하세요.", systemImage: "exclamationmark.triangle").frame(
           maxWidth: .infinity, maxHeight: .infinity)
       }
-    }.padding(26).frame(width: 712, height: 476, alignment: .topLeading).tint(accent)
+    }.padding(26).frame(width: 712, height: 552, alignment: .topLeading).tint(accent)
       .onChange(of: host.directEnabled) { _, enabled in
         guard enabled, canEditSettings, host.direct.BindIP.isEmpty else { return }
         let ips = localIPv4Addresses()

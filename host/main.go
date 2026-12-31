@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -13,14 +14,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
+
+	"minicloud/rtc"
 
 	"filippo.io/age"
 	kc "github.com/keybase/go-keychain"
 )
 
 const defaultPort = 47831
+
+// The isolated browser test links its own loopback endpoint at build time.
+var signalingOrigin = rtc.SignalingOrigin
 
 func loopback(port int) string { return fmt.Sprintf("127.0.0.1:%d", port) }
 
@@ -33,12 +40,14 @@ type Metadata struct {
 	Fingerprint string
 }
 type Config struct {
+	Signal string `json:",omitempty"`
 	Metadata
 	Path   string
 	Port   int
 	Direct *DirectHTTPS `json:",omitempty"`
 }
 type Setup struct {
+	Signal    string `json:",omitempty"`
 	Port      int
 	Path      string
 	Encrypted bool
@@ -109,7 +118,7 @@ func readConfig(dir *os.Root, s Setup) (Config, bool, error) {
 	raw, e := dir.ReadFile("config.json")
 	fresh := os.IsNotExist(e)
 	if fresh {
-		c = Config{Path: s.Path, Port: s.Port, Direct: s.Direct, Metadata: Metadata{Encrypted: s.Encrypted}}
+		c = Config{Path: s.Path, Port: s.Port, Direct: s.Direct, Signal: s.Signal, Metadata: Metadata{Encrypted: s.Encrypted}}
 	} else if e != nil || json.Unmarshal(raw, &c) != nil {
 		return c, false, errors.New("저장된 설정을 읽을 수 없습니다. config.json을 확인하세요.")
 	}
@@ -138,12 +147,13 @@ func candidate(old Config, next Setup) (Config, bool, error) {
 		}
 		old.Port = next.Port
 		old.Direct = next.Direct
+		old.Signal = next.Signal
 		return old, false, nil
 	}
 	if overlap(next.Path, old.Path) {
 		return old, false, errors.New("기존 저장소와 겹치지 않는 폴더를 선택하세요.")
 	}
-	return Config{Path: next.Path, Port: next.Port, Direct: next.Direct, Metadata: Metadata{Encrypted: next.Encrypted}}, true, nil
+	return Config{Path: next.Path, Port: next.Port, Direct: next.Direct, Signal: next.Signal, Metadata: Metadata{Encrypted: next.Encrypted}}, true, nil
 }
 func openStore(c Config, fresh bool) (Config, Store, error) {
 	if fresh {
@@ -281,6 +291,13 @@ func (a running) close() {
 }
 
 func activate(dir *os.Root, c Config, fresh, apply bool) (running, error) {
+	// A saved URL only records opt-in, including on upgrades from a custom URL.
+	previousSignal := c.Signal
+	if strings.TrimSpace(previousSignal) == "" {
+		c.Signal = ""
+	} else {
+		c.Signal = signalingOrigin
+	}
 	if c.Port < 1 || c.Port > 65535 {
 		return running{}, errors.New("웹 포트는 1~65535 범위로 입력하세요.")
 	}
@@ -303,7 +320,7 @@ func activate(dir *os.Root, c Config, fresh, apply bool) (running, error) {
 		return running{}, e
 	}
 	a.Config, a.store = c, store
-	if apply || (!fresh && previousFingerprint != c.Fingerprint) {
+	if apply || (!fresh && (previousFingerprint != c.Fingerprint || previousSignal != c.Signal)) {
 		e = replaceJSON(dir, "config.json", c)
 	} else if fresh {
 		e = save(dir, "config.json", c)
@@ -375,6 +392,26 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	routes := authenticatedFiles(store, changes, auth)
+	var ready atomic.Bool
+	var remote string
+	room := rtc.Room(&auth.key.PublicKey)
+	var hasRelay bool
+	if c.Signal != "" {
+		relay, err := rtc.NewRelay(os.Getenv("MINICLOUD_TURN_URL"), os.Getenv("MINICLOUD_TURN_USERNAME"), os.Getenv("MINICLOUD_TURN_PASSWORD"))
+		if err != nil {
+			a.warning += " " + err.Error() + " 직접 연결만 사용합니다."
+		}
+		hasRelay = relay != nil
+		remote = c.Signal + "/#rtc=" + room
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go rtc.Listen(ctx, c.Signal, auth.key, relay, routes, func(ok bool) {
+			if ready.Swap(ok) != ok {
+				auth.notify()
+			}
+		})
+	}
 	go func() {
 		defer a.closeListeners()
 		for {
@@ -404,7 +441,12 @@ func run() error {
 				reportLoop:
 					for {
 						pending, registered, notice := auth.report()
-						json.NewEncoder(os.Stdout).Encode(map[string]any{"Pending": pending, "Devices": registered, "Notice": notice, "Files": count, "Port": c.Port, "DirectURL": directURL, "Trust": trust, "Warning": a.warning, "Path": c.Path, "Encrypted": c.Encrypted, "Used": used, "Total": st.Blocks * uint64(st.Bsize), "Free": st.Bavail * uint64(st.Bsize)})
+						json.NewEncoder(os.Stdout).Encode(map[string]any{
+							"WebRTCURL": remote, "Room": room, "Signaling": ready.Load(), "TURN": hasRelay,
+							"Pending": pending, "Devices": registered, "Notice": notice,
+							"Files": count, "Port": c.Port, "DirectURL": directURL, "Trust": trust, "Warning": a.warning,
+							"Path": c.Path, "Encrypted": c.Encrypted, "Used": used, "Total": st.Blocks * uint64(st.Bsize), "Free": st.Bavail * uint64(st.Bsize),
+						})
 						select {
 						case <-auth.wake:
 						case <-refresh.C:
@@ -424,7 +466,6 @@ func run() error {
 			}
 		}
 	}()
-	routes := authenticatedFiles(store, changes, auth)
 	server := func(handler http.Handler) *http.Server {
 		return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
 	}

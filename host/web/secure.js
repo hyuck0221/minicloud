@@ -69,7 +69,7 @@ const secure = (() => {
           const range = event.request.headers.get("Range") || "";
           const path = "/api/" + action + url.search;
           const grant = await new Promise((resolve) => {
-            const timeout = setTimeout(() => resolve(null), 10000);
+            const timeout = setTimeout(() => resolve(null), 125000);
             ch.port1.onmessage = (e) => {
               clearTimeout(timeout);
               resolve(e.data);
@@ -77,6 +77,27 @@ const secure = (() => {
             page.postMessage({ token, path, range }, [ch.port2]);
           });
           if (!grant) return Response.error();
+          if (grant.remote) {
+            const port = ch.port1;
+            const body = new ReadableStream({
+              start(controller) {
+                port.onmessage = ({ data }) => {
+                  if (data.error) controller.error(Error("전송 중단"));
+                  else if (data.done) controller.close();
+                  else controller.enqueue(data.value);
+                  if (data.error || data.done) port.close();
+                };
+              },
+              pull() {
+                port.postMessage("next");
+              },
+              cancel() {
+                port.postMessage("cancel");
+                port.close();
+              },
+            });
+            return unseal(new Response(body, grant), grant.password);
+          }
           const res = await fetch(path, {
             headers: grant.headers,
             signal: event.request.signal,
@@ -89,6 +110,12 @@ const secure = (() => {
     return;
   }
 
+  const remote = document.head.dataset.rtc === "1";
+  const rtc = remote ? window.minicloudRTC : null;
+  const transport = remote
+    ? (path, options) => rtc.fetch(path, options)
+    : fetch;
+  const targets = new Map();
   let nativeApp;
   const nativeReady = navigator.userAgent.endsWith(" MinicloudAndroid/1")
     ? new Promise((resolve) =>
@@ -187,7 +214,7 @@ const secure = (() => {
       e.setScryptWorkFactor(10);
       body = await e.encrypt(body);
     }
-    const res = await fetch(path, {
+    const res = await transport(path, {
       method,
       headers,
       body,
@@ -217,12 +244,13 @@ const secure = (() => {
           value === undefined ? "readonly" : "readwrite",
         );
         const store = tx.objectStore("identity");
+        const slot = remote ? rtc.room : "key";
         const op =
           value === undefined
-            ? store.get("key")
+            ? store.get(slot)
             : value === null
-              ? store.delete("key")
-              : store.put(value, "key");
+              ? store.delete(slot)
+              : store.put(value, slot);
         tx.oncomplete = () => resolve(op.result);
         tx.onabort = () => reject(tx.error);
       });
@@ -231,7 +259,7 @@ const secure = (() => {
     }
   }
   async function device(action, data) {
-    const res = await fetch("/api/device/" + action, {
+    const res = await transport("/api/device/" + action, {
       method: "POST",
       headers: { "X-Minicloud": "1" },
       body: JSON.stringify(data),
@@ -374,13 +402,37 @@ const secure = (() => {
     }
     proof = crypto.randomUUID();
     sw.onmessage = async (event) => {
-      const { token, path, range } = event.data;
-      if (
-        token === proof &&
-        /^\/api\/(download|archive|preview)\?/.test(path) &&
-        session
-      )
-        event.ports[0].postMessage(await authorize(path, "GET", range));
+      const { token, range } = event.data;
+      let path = event.data.path;
+      if (token !== proof || !session) return;
+      if (remote) path = targets.get(path);
+      if (!path || !/^\/api\/(download|archive|preview)\?/.test(path)) return;
+      const port = event.ports[0];
+      try {
+        const grant = await authorize(path, "GET", range);
+        if (!remote) return port.postMessage(grant);
+        const res = await transport(path, { headers: grant.headers });
+        const reader = res.body.getReader();
+        port.onmessage = async ({ data }) => {
+          if (data === "cancel") {
+            await reader.cancel();
+            return;
+          }
+          try {
+            port.postMessage(await reader.read());
+          } catch {
+            port.postMessage({ error: true });
+          }
+        };
+        port.postMessage({
+          remote: true,
+          status: res.status,
+          headers: [...res.headers],
+          password: grant.password,
+        });
+      } catch {
+        port.postMessage(null);
+      }
     };
     const ch = new MessageChannel();
     const id = await new Promise((resolve) => {
@@ -428,6 +480,16 @@ const secure = (() => {
             ? "Mac에서 이 기기를 등록하면 잠금 인증으로 다른 브라우저의 QR 로그인을 승인할 수 있습니다."
             : "파일 관리만 가능합니다. QR 승인을 사용하려면 기기 잠금을 설정하고 다시 등록하세요.";
           el("remember").parentElement.hidden = !!nativeApp.key;
+        }
+        if (remote) {
+          if (!rtc?.room)
+            throw Error(
+              "Mac 대시보드에서 복사한 WebRTC 외부 주소 전체를 열어 주세요.",
+            );
+          el("pairText").textContent =
+            "WebRTC로 Mac에 연결합니다. 연결 요청 후 Mac이나 등록한 Android 앱에서 번호를 확인하세요.";
+          el("connecting").lastChild.textContent =
+            "Mac에 WebRTC로 연결 중… 최대 45초 걸릴 수 있습니다.";
         }
         const known = await remember();
         el("forget").hidden = !known;
@@ -478,6 +540,12 @@ const secure = (() => {
       nativeApp.send({ type: "download", path, name });
       return true;
     },
-    url: (path) => prefix + path,
+    url(path) {
+      if (!remote) return prefix + path;
+      const ref = path.split("?")[0] + "?id=" + crypto.randomUUID();
+      targets.set("/api/" + ref, "/api/" + path);
+      if (targets.size > 256) targets.delete(targets.keys().next().value);
+      return prefix + ref;
+    },
   };
 })();

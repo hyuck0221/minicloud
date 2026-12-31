@@ -87,7 +87,7 @@ async function run() {
         mimeType: "text/plain",
         buffer: contents,
       });
-    await app.locator("#list .item").first().click();
+    await app.locator("#list .item").filter({ hasText: "fold.txt" }).click();
     await app.locator("#details").waitFor();
     assert(
       await app.evaluate(

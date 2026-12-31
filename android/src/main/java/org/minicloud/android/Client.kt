@@ -45,8 +45,11 @@ data class Reply(val data: ByteArray, val status: Int, val headers: Headers) {
 }
 
 class Client(val origin: String, private val prefs: SharedPreferences) {
+    private val base = origin.substringBefore("/#rtc=")
+    private val peer = if (base == origin) null else Protocol.newPeer(base, origin.substringAfter("#rtc="))
     private val http =
         OkHttpClient.Builder()
+            .apply { peer?.let { addInterceptor(WebRTC(it)) } }
             .followRedirects(false)
             .retryOnConnectionFailure(false)
             .readTimeout(45, TimeUnit.SECONDS)
@@ -65,6 +68,7 @@ class Client(val origin: String, private val prefs: SharedPreferences) {
         // off the UI thread when the activity is already being destroyed.
         http.dispatcher.executorService.execute {
             http.dispatcher.cancelAll()
+            peer?.close()
             http.connectionPool.evictAll()
         }
     }
@@ -163,7 +167,7 @@ class Client(val origin: String, private val prefs: SharedPreferences) {
     ): Pair<Request.Builder, protocol.Request?> {
         val builder =
             Request.Builder()
-                .url("$origin/api/$path")
+                .url("$base/api/$path")
                 .header("X-Minicloud", "1")
                 .header("User-Agent", "minicloud Android")
         val url = builder.build().url

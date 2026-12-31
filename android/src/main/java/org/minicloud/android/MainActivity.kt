@@ -137,10 +137,15 @@ class MainActivity : ComponentActivity() {
                         u.username.isEmpty() &&
                         u.password.isEmpty() &&
                         u.query == null &&
-                        u.fragment == null &&
                         !raw.contains('@')
                 )
-                u.toString().removeSuffix("/")
+                if (u.host == "minicloud.hshim.dev") {
+                    require(u.port == 443 && u.encodedFragment.orEmpty().matches(Regex("rtc=[A-Za-z0-9_-]{43}")))
+                    u.toString()
+                } else {
+                    require(u.fragment == null)
+                    u.toString().removeSuffix("/")
+                }
             }
             .getOrNull()
 
@@ -148,7 +153,7 @@ class MainActivity : ComponentActivity() {
         val host =
             origin()
                 ?: run {
-                    error = "경로 없이 HTTPS 주소만 입력하세요."
+                    error = "Mac에서 복사한 WebRTC 외부 주소 전체 또는 직접 HTTPS 주소를 입력하세요."
                     return
                 }
         address = host
@@ -212,7 +217,7 @@ class MainActivity : ComponentActivity() {
                 if (connecting) {
                     val waiting = code.isNotEmpty()
                     Text(
-                        if (waiting) "Mac에서 승인해 주세요" else "Mac에 연결 중",
+                        if (waiting) "Mac에서 승인해 주세요" else if (host?.contains("#rtc=") == true) "WebRTC로 연결 중" else "Mac에 연결 중",
                         fontSize = 27.sp,
                         lineHeight = 36.sp,
                         fontWeight = FontWeight.Bold,
@@ -253,7 +258,7 @@ class MainActivity : ComponentActivity() {
                         letterSpacing = (-.5).sp,
                     )
                     Text(
-                        "Mac에 표시된 HTTPS 주소를 입력하세요.",
+                        "Mac의 HTTPS 주소 또는 WebRTC 외부 주소를 붙여 넣으세요.",
                         Modifier.padding(top = 8.dp, bottom = 24.dp),
                         fontSize = 15.sp,
                         lineHeight = 23.sp,
@@ -267,7 +272,7 @@ class MainActivity : ComponentActivity() {
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("서버 주소") },
-                        placeholder = { Text("https://mac.example.com") },
+                        placeholder = { Text("https://minicloud.hshim.dev/#rtc=…") },
                         trailingIcon =
                             if (address.isEmpty()) null
                             else {

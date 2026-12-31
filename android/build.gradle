@@ -20,7 +20,8 @@ android {
 }
 def protocol = tasks.register("bindProtocol", Exec) {
     workingDir "protocol"
-    inputs.files(fileTree("protocol") { include "*.go", "go.mod", "go.sum", "bind.sh" })
+    inputs.files(fileTree("protocol") { include "*.go", "go.mod", "go.sum", "bind.sh", "anet/**" })
+    inputs.files(fileTree("../rtc") { include "*.go", "go.mod", "go.sum" })
     outputs.file("build/native/protocol.aar")
     environment "ANDROID_HOME", androidComponents.sdkComponents.sdkDirectory.get().asFile
     environment "PATH", System.getenv("PATH") + ":" + System.getProperty("user.home") + "/go/bin"

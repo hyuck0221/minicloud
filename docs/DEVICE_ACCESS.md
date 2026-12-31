@@ -1,6 +1,6 @@
 # Mac에서 승인하는 브라우저 연결
 
-이 단계는 [기기 인증 설계](ENCRYPTION.md)의 Mac 직접 승인 경로를 구현한다. 등록된 Android의 [QR 승인](ANDROID.md)도 지원한다. 기본 루프백 주소, 직접 HTTPS 및 사설 HTTPS 프록시에서 같은 Mac 승인 절차를 적용한다. 브라우저가 서비스 워커와 Web Crypto를 사용할 수 있어야 한다.
+이 단계는 [기기 인증 설계](ENCRYPTION.md)의 Mac 직접 승인 경로를 구현한다. 등록된 Android의 [QR 승인](ANDROID.md)도 지원한다. 기본 루프백 주소, 직접 HTTPS, 사설 HTTPS 프록시와 [WebRTC](WEBRTC.md)에서 같은 Mac 승인 절차를 적용한다. 브라우저가 서비스 워커와 Web Crypto를 사용할 수 있어야 한다.
 
 ## 신뢰 경계 변경
 

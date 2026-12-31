@@ -74,8 +74,8 @@ struct TrustGuide: View {
   let url: String
   let trust: BrowserTrust
   @Environment(\.dismiss) private var dismiss
-  @State private var device = Device.android
-  @State private var exportError = ""
+  @ViewState private var device = Device.android
+  @ViewState private var exportError = ""
 
   private func export() {
     exportError = ""

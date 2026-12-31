@@ -815,7 +815,7 @@ async function refresh(live = false) {
     page = data.Page ?? 0;
     total = data.Total ?? 0;
     const files = tagged || paged ? data.Files : data;
-    setConnection("호스트 연결됨", true);
+    setConnection(window.minicloudRTC ? "WebRTC 연결됨" : "호스트 연결됨", true);
     renderedQuery = q;
     const next = catalog
       ? data.Categories.filter(({ Name }) =>
