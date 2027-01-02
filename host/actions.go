@@ -22,6 +22,8 @@ import (
 )
 
 type updates struct {
+	queue      uploadQueue
+	installer  *hostUpdater
 	search     searchIndex
 	write      sync.Mutex
 	uploading  string        // protected by write; only the queue head can upload

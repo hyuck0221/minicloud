@@ -14,9 +14,16 @@ struct ServerSettings: Codable, Equatable {
 struct Device: Decodable {
   let ID, Name, Code: String
   let Remember, Online: Bool
+  let Registered, CanUpdate: Bool?
+}
+struct HostUpdate: Decodable {
+  let Current, Latest, Status, Message: String
+  let CanUpdate, Available: Bool
+  var busy: Bool { ["checking", "waiting", "downloading", "installing"].contains(Status) }
 }
 struct Report: Decodable {
   let Pending, Devices: [Device]?
+  let Update: HostUpdate?
   let Notice: String?
   let Port, Files: Int?
   let WebRTCURL: String?
@@ -29,6 +36,7 @@ struct Report: Decodable {
 }
 @MainActor final class Host: ObservableObject {
   var url: URL { URL(string: "http://127.0.0.1:\(report?.Port ?? defaultPort)/")! }
+  var updating: Bool { report?.Update?.busy == true }
   @Published var port = String(defaultPort)
   @Published var rtcEnabled = false
   @Published var editing = false
@@ -108,6 +116,7 @@ struct Report: Decodable {
   @Published var configured = false
   var process: Process?
   var input: Pipe?
+  private var serverEnvironment = ProcessInfo.processInfo.environment
   var lock: Int32 = -1
   init() {
     let fm = FileManager.default
@@ -145,18 +154,25 @@ struct Report: Decodable {
     }
   }
   func decide(_ command: String, _ device: Device) {
-    if command == "revoke" {
+    if command == "revoke" || command == "allow-update" {
+      let allow = command == "allow-update"
       let alert = NSAlert()
-      alert.messageText = "이 브라우저의 연결을 해제할까요?"
-      alert.informativeText = "현재 전송과 세션을 종료합니다. 다시 연결하려면 승인이 필요합니다."
+      alert.messageText = allow ? "이 기기에서 Mac 업데이트를 시작하도록 허용할까요?" : "이 기기의 연결을 해제할까요?"
+      alert.informativeText = allow
+        ? "\(device.Name) · \(device.ID.prefix(8))\n이 기기에서 새 버전을 설치하고 Mac 앱과 서버를 재시작할 수 있습니다. 본인의 기기인지 확인하세요."
+        : "현재 전송과 세션을 종료합니다. 다시 연결하려면 승인이 필요합니다."
       alert.addButton(withTitle: "취소")
-      alert.addButton(withTitle: "연결 해제")
+      alert.addButton(withTitle: allow ? "업데이트 허용" : "연결 해제")
       guard alert.runModal() == .alertSecondButtonReturn else { return }
     }
+    send(command, id: device.ID)
+  }
+  func send(_ command: String, id: String = "") {
+    guard let input else { return }
     do {
-      let data = try JSONEncoder().encode(["Action": command, "ID": device.ID])
-      try input?.fileHandleForWriting.write(contentsOf: data + Data([10]))
-    } catch { self.error = "기기 설정을 전달할 수 없습니다." }
+      let data = try JSONEncoder().encode(["Action": command, "ID": id])
+      try input.fileHandleForWriting.write(contentsOf: data + Data([10]))
+    } catch { self.error = "서버에 요청을 전달할 수 없습니다." }
   }
   func stop() {
     let p = process
@@ -189,12 +205,15 @@ struct Report: Decodable {
     p.executableURL = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent(
       "minicloud-server")
     p.arguments = [dir.path]
+    p.environment = serverEnvironment
     p.standardInput = stdin
     p.standardOutput = stdout
     p.standardError = FileHandle.nullDevice
     do {
       let payload = try JSONEncoder().encode(settings(port: Int(port) ?? defaultPort))
       try p.run()
+      serverEnvironment.removeValue(forKey: "MINICLOUD_UPDATE_RESULT")
+      serverEnvironment.removeValue(forKey: "MINICLOUD_UPDATE_PROBE")
       process = p
       input = stdin
       try stdin.fileHandleForWriting.write(contentsOf: payload + Data([10]))
@@ -212,9 +231,14 @@ struct Report: Decodable {
               warning = state.Warning ?? ""
               configured = true
               loadFields()
-              if !warning.isEmpty { tab = 1 }
+              if !warning.isEmpty || state.Update?.Status == "failed" { tab = 1 }
             }
             report = state
+            if state.Update?.Status == "installing" {
+              // The installer is now waiting for both the server and this app to exit.
+              NSApp.terminate(nil)
+              return
+            }
             await health(p)
           }
         } catch {}
@@ -330,15 +354,29 @@ struct Home: View {
         }
         Divider()
         Text("승인한 기기").font(.headline)
+        if devices.contains(where: { $0.Registered == true }) {
+          Text("업데이트를 허용한 기기는 이 Mac에 새 버전을 설치하고 서버를 재시작할 수 있습니다.")
+            .foregroundStyle(.secondary)
+        }
         if devices.isEmpty { Text("등록된 기기가 없습니다.").foregroundStyle(.secondary) }
         ForEach(devices.sorted { $0.ID < $1.ID }, id: \.ID) { item in
           HStack(spacing: 12) {
             Image(systemName: "globe")
-            Text(item.Name)
-            Text(String(item.ID.prefix(8))).font(.system(.caption, design: .monospaced))
+            VStack(alignment: .leading, spacing: 4) {
+              Text(item.Name)
+              HStack(spacing: 8) {
+                Text(String(item.ID.prefix(8))).monospaced()
+                Text(item.Registered == true ? "등록됨" : "일회용")
+                Text(item.Online ? "세션 유효" : "연결 대기")
+              }.font(.caption).foregroundStyle(.secondary)
+            }
             Spacer()
-            Text(item.Remember ? "등록됨" : "일회용").foregroundStyle(.secondary)
-            Text(item.Online ? "세션 유효" : "연결 대기").foregroundStyle(.secondary)
+            if item.Registered == true {
+              Toggle("업데이트 허용", isOn: Binding(
+                get: { item.CanUpdate == true },
+                set: { host.decide($0 ? "allow-update" : "deny-update", item) }
+              )).toggleStyle(.checkbox)
+            }
             Button("연결 해제") { host.decide("revoke", item) }
           }.padding(14).background(panel).cornerRadius(8)
         }
@@ -407,11 +445,49 @@ struct Home: View {
       Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 18)
       Text(title).fontWeight(.medium).frame(width: 100, alignment: .leading)
       control()
-    }.padding(.horizontal, 18).frame(height: 58).background(panel)
+    }.padding(.horizontal, 18).frame(height: 58).background(panel).disabled(host.updating)
   }
   var canEditSettings: Bool { !host.configured || host.editing }
+  var updateSettings: some View {
+    let update = host.report?.Update
+    let version = update?.Current
+      ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 10) {
+        Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).frame(width: 18)
+        Text("호스트 버전").fontWeight(.medium).frame(width: 100, alignment: .leading)
+        Text(version).monospacedDigit().textSelection(.enabled)
+        if let update, update.Available && !update.CanUpdate {
+          Text("새 버전 \(update.Latest)").monospacedDigit().foregroundStyle(.secondary)
+        }
+        Spacer()
+        if host.updating { ProgressView().controlSize(.small) }
+        Button("업데이트 확인") { host.send("update-check") }
+          .disabled(update == nil || host.updating)
+        if let update, update.Available && update.CanUpdate {
+          Button("\(update.Latest) 업데이트") { host.send("update-install", id: update.Latest) }
+            .buttonStyle(.borderedProminent)
+            .disabled(host.updating || host.pending || host.editing)
+        }
+      }
+      if let update {
+        if !update.Message.isEmpty {
+          Text(update.Message).foregroundColor(update.Status == "failed" ? .red : .secondary)
+        }
+        if update.Available && update.CanUpdate && !host.updating {
+          Text(host.pending || host.editing
+            ? "설정 변경을 적용하거나 취소한 후 업데이트하세요."
+            : "업로드가 끝나면 새 버전을 설치하고 앱과 서버를 자동으로 재시작합니다.")
+            .foregroundStyle(.secondary)
+        }
+      } else {
+        Text("서버가 실행 중일 때 업데이트를 확인할 수 있습니다.").foregroundStyle(.secondary)
+      }
+    }.padding(.horizontal, 18).padding(.vertical, 14).background(panel)
+  }
   var fields: some View {
     VStack(spacing: 1) {
+      if host.configured { updateSettings }
       field("network", "로컬 웹 포트") {
         TextField(String(defaultPort), text: $host.port).textFieldStyle(.roundedBorder).frame(
           width: 105
@@ -467,7 +543,7 @@ struct Home: View {
             Button("설정 변경") { host.editing = true }
           }
         }
-      }.frame(height: 28)
+      }.frame(height: 28).disabled(host.updating)
       ScrollView { fields }
       if !host.validation.isEmpty {
         Label(host.validation, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
@@ -495,7 +571,7 @@ struct Home: View {
           Spacer()
           Button(host.report == nil ? "다시 시도" : "서버 재시작") {
             if host.report == nil || confirm(true) { host.start() }
-          }.disabled(host.editing).buttonStyle(.borderedProminent)
+          }.disabled(host.editing || host.updating).buttonStyle(.borderedProminent)
         } else {
           Spacer()
           Button("저장하고 시작") { host.start() }.buttonStyle(.borderedProminent).disabled(
@@ -514,7 +590,7 @@ struct Home: View {
           Picker("화면", selection: $host.tab) {
             Text("대시보드").tag(0)
             Text((host.report?.Pending ?? []).isEmpty ? "연결 기기" : "연결 기기 •").tag(2)
-            Text(host.pending ? "설정 •" : "설정").tag(1)
+            Text(host.pending || host.updating ? "설정 •" : "설정").tag(1)
           }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(host.starting)
         }
       }
@@ -571,6 +647,7 @@ struct Home: View {
     return false
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if host.report?.Update?.Status == "installing" { return .terminateNow }
     if host.process != nil && !confirm(false) { return .terminateCancel }
     return .terminateNow
   }

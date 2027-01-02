@@ -374,6 +374,25 @@ func run() error {
 	if dec.Decode(&s) != nil {
 		return errors.New("시작 정보를 읽지 못했습니다.")
 	}
+	// Opening the Keychain can block before the stdin shutdown loop starts.
+	// If the installer gives up, don't leave a child holding the store and port.
+	started := make(chan struct{})
+	if os.Getenv("MINICLOUD_UPDATE_PROBE") != "" {
+		go func() {
+			ticker := time.NewTicker(100 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-started:
+					return
+				case <-ticker.C:
+					if os.Getppid() == 1 {
+						os.Exit(1)
+					}
+				}
+			}
+		}()
+	}
 	a, e := launch(dir, s)
 	if e != nil {
 		return e
@@ -385,6 +404,8 @@ func run() error {
 	if e != nil {
 		return e
 	}
+	close(started)
+	changes.installer = newHostUpdater(auth, &changes.queue, c)
 	routes := authenticatedFiles(store, changes, auth)
 	var ready atomic.Bool
 	var remote string
@@ -412,7 +433,16 @@ func run() error {
 			if dec.Decode(&cmd) != nil {
 				return
 			}
-			auth.decide(cmd)
+			if cmd.Action == "update-check" || cmd.Action == "update-install" {
+				if err := changes.installer.request(nil, cmd.Action, cmd.ID); err != nil {
+					auth.mu.Lock()
+					auth.notice = err.Error()
+					auth.mu.Unlock()
+					auth.notify()
+				}
+			} else {
+				auth.decide(cmd)
+			}
 		}
 	}()
 	go func() {
@@ -429,6 +459,7 @@ func run() error {
 					for {
 						pending, registered, notice := auth.report()
 						json.NewEncoder(os.Stdout).Encode(map[string]any{
+							"Update":    changes.installer.snapshot(nil),
 							"WebRTCURL": remote, "Room": room, "Signaling": ready.Load(), "TURN": hasRelay,
 							"Pending": pending, "Devices": registered, "Notice": notice,
 							"Files": count, "Port": c.Port, "Warning": a.warning,
@@ -464,6 +495,12 @@ func run() error {
 	return nil
 }
 func main() {
+	if len(os.Args) == 5 && os.Args[1] == "--apply-update" {
+		if err := applyUpdate(os.Args[2:]); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if e := run(); e != nil {
 		json.NewEncoder(os.Stdout).Encode(map[string]string{"Error": e.Error()})
 		os.Exit(1)

@@ -16,3 +16,14 @@ Icon
 .Trashes
 .VolumeIcon.icns
 .com.apple.timemachine.donotpresent
+
+# Release signing credentials and local release assets
+*.jks
+*.keystore
+*.p12
+*.pfx
+host.seed
+/minicloud-host.zip
+/minicloud-host.zip.sig
+/minicloud-android.apk
+/minicloud-android.apk.idsig

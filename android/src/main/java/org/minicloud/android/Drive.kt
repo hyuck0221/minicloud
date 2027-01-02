@@ -135,7 +135,7 @@ class Drive(val activity: MainActivity, val api: Client, val scope: CoroutineSco
     }
 
     var dialogError by mutableStateOf("")
-    private var sheet by mutableStateOf("")
+    private var sheet by mutableStateOf(if (activity.restartVersion == null) "" else "설정")
     var dialog: String
         get() = sheet
         set(value) {
@@ -159,6 +159,7 @@ class Drive(val activity: MainActivity, val api: Client, val scope: CoroutineSco
     var revision by mutableIntStateOf(0)
     val messages = SnackbarHostState()
     val transfers = mutableStateListOf<Transfer>()
+    internal val updates = Updates(activity, scope, this)
 
     fun size(n: Long) = Formatter.formatShortFileSize(activity, n)
 

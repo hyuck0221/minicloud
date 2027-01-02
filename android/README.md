@@ -6,6 +6,14 @@ Android 11 이상에서 동작하는 Kotlin·Jetpack Compose 앱이다. 파일 �
 
 [Mac에서 WebRTC를 설정](../docs/WEBRTC.md)한 뒤 대시보드의 **외부 주소 복사**로 받은 `https://minicloud.hshim.dev/#rtc=…` 전체를 서버 주소에 붙여 넣는다. 주소별로 키를 구분하므로 최초 등록은 Mac 앞에서 진행한다. Android는 웹 페이지를 실행하지 않고 네이티브 클라이언트에서 직접 시그널링과 WebRTC를 처리한다. 기본 설정은 TURN 없이 동작하며 직접 연결할 수 없는 네트워크에서는 실패할 수 있다.
 
+## 버전 확인과 업데이트
+
+- **Android 앱**은 연결 화면 오른쪽 위의 톱니바퀴 또는 연결 후 **더보기 → 설정**에서 현재 버전을 볼 수 있다. 넓은 화면에서는 왼쪽 **설정**을 누른다. **업데이트 확인**은 [GitHub Releases](https://github.com/hyuck0221/minicloud/releases)의 정식 `android/vX.Y.Z` 중 최신 버전을 찾는다. Mac에 연결하지 않아도 된다.
+- **업데이트**를 누르면 이 기기에 대기 중인 전송이 끝난 뒤 APK를 내려받고 SHA-256, 앱 ID, 버전과 서명자를 확인한다. Android가 권한을 요청하면 minicloud에 **이 출처 허용**을 켜고 돌아와 시스템 설치 화면에서 확인한다. 설치 뒤에는 해당 권한을 꺼도 된다. 디버그 앱과 배포판처럼 서명 키가 다르면 덮어쓸 수 없다. 앱을 삭제하면 등록 키와 로컬 설정도 사라지므로 재등록에 Mac이 필요하다.
+- **Mac 호스트**는 Mac에 연결한 뒤 같은 설정 화면에서 확인한다. 처음에는 Mac의 **연결 기기**에서 기억한 이 기기에만 업데이트를 허용하고 앱에서 **상태 새로고침**을 누른다. **업데이트 확인 → 업데이트**를 누르면 이 기기의 전송이 끝난 후 Mac에 요청한다. Mac은 다른 기기까지 포함한 업로드 대기열이 비면 직접 다운로드와 검증, 앱 교체, 서버 재시작을 진행한다. 이때 다른 기기의 다운로드와 연결은 끊길 수 있다. 앱을 열어 두면 저장한 등록 키로 다시 연결해 버전을 확인한다. 연결이 복구되지 않으면 Mac에서 서버 상태를 확인하고 다시 연결한다.
+
+최초 한 번은 이 기능이 포함된 [배포판을 설치](../docs/UPDATES.md)해야 한다. 릴리스 확인과 설치 파일 다운로드에는 GitHub에 연결할 수 있어야 한다.
+
 ## 기기 승인
 
 1. Mac에서 복사한 외부 주소는 저장소별로 다르다. 이전 버전에서 다른 방식으로 연결했던 기기는 새 주소로 등록한다.
@@ -35,11 +43,11 @@ JDK 17 이상, Android SDK 36, NDK 28.2.13676358, Go 1.27.1과 POSIX 셸을 준�
 ```sh
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 (cd protocol && go test ./...)
-./gradlew assembleDebug lintDebug assembleRelease
+./gradlew testDebugUnitTest assembleDebug lintDebug assembleRelease
 adb install -r build/outputs/apk/debug/minicloud-debug.apk
 ```
 
-릴리즈 APK에는 배포용 서명이 없다. 배포 전 실제 기기에서 카메라 권한 거부, 번호 불일치 거절, 인증 취소, 만료·재사용, 네트워크 변경과 Mac에서 등록 해제 후 세션 종료를 확인한다. 폴드 접기·펼치기, 분할 화면과 태블릿 회전 중 선택과 전송 상태도 점검한다.
+로컬 `assembleRelease` 결과는 서명되지 않는다. GitHub Actions의 Android 배포는 태그에서 버전을 가져와 APK에 서명한다. 같은 버전으로 로컬 빌드하려면 `-PminicloudVersion=X.Y.Z`를 지정한다. 배포 전 실제 기기에서 카메라 권한 거부, 번호 불일치 거절, 인증 취소, 만료·재사용, 네트워크 변경과 Mac에서 등록 해제 후 세션 종료를 확인한다. 폴드 접기·펼치기, 분할 화면과 태블릿 회전 중 선택과 전송 상태도 점검한다.
 
 ### 등록 해제 회귀 검사
 

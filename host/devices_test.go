@@ -59,26 +59,7 @@ func TestDeviceTransport(t *testing.T) {
 		}
 	}
 	sign := func() (string, []byte) {
-		t.Helper()
-		timestamp := time.Now().Unix()
-		nonce := fmt.Sprintf("%036x", rand.Text()[:18])
-		message := fmt.Sprintf("tab\n%d\n%s\nPOST\n/api/folder?name=private\n", timestamp, nonce)
-		k, _ := hkdf.Key(sha256.New, secret, nil, "minicloud/request-mac", 32)
-		mac := hmac.New(sha256.New, k)
-		mac.Write([]byte(message))
-		signature := fmt.Sprintf("Mini tab %d %s %s", timestamp, nonce, b64.EncodeToString(mac.Sum(nil)))
-		keys, _ := hkdf.Key(sha256.New, secret, nil, "minicloud/body/"+message, 64)
-		rec, _ := age.NewScryptRecipient(b64.EncodeToString(keys[:32]))
-		rec.SetWorkFactor(workFactor)
-		var b bytes.Buffer
-		dst, e := age.Encrypt(&b, rec)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if e = dst.Close(); e != nil {
-			t.Fatal(e)
-		}
-		return signature, b.Bytes()
+		return sealedPost(t, secret, "/api/folder?name=private", nil)
 	}
 	do(nil, "", 401)
 	sig, _ := sign()
@@ -108,4 +89,30 @@ func TestExpiredApproval(t *testing.T) {
 	if len(d.pending) != 0 {
 		t.Fatal("expired approval retained")
 	}
+}
+
+func sealedPost(t *testing.T, secret []byte, uri string, body []byte) (string, []byte) {
+	t.Helper()
+	timestamp := time.Now().Unix()
+	nonce := fmt.Sprintf("%036x", rand.Text()[:18])
+	message := fmt.Sprintf("tab\n%d\n%s\nPOST\n%s\n", timestamp, nonce, uri)
+	k, _ := hkdf.Key(sha256.New, secret, nil, "minicloud/request-mac", 32)
+	mac := hmac.New(sha256.New, k)
+	mac.Write([]byte(message))
+	signature := fmt.Sprintf("Mini tab %d %s %s", timestamp, nonce, b64.EncodeToString(mac.Sum(nil)))
+	keys, _ := hkdf.Key(sha256.New, secret, nil, "minicloud/body/"+message, 64)
+	rec, _ := age.NewScryptRecipient(b64.EncodeToString(keys[:32]))
+	rec.SetWorkFactor(workFactor)
+	var b bytes.Buffer
+	dst, e := age.Encrypt(&b, rec)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = dst.Write(body); e != nil {
+		t.Fatal(e)
+	}
+	if e = dst.Close(); e != nil {
+		t.Fatal(e)
+	}
+	return signature, b.Bytes()
 }

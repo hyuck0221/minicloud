@@ -17,15 +17,30 @@ class Transfer(var name: String) {
     lateinit var job: Job
 }
 
-private val serial = Mutex()
+// Keep registration and streaming in the same FIFO order, but never queue a
+// registration behind a long transfer or a ticket behind a long download.
+private val registration = Mutex()
+private val uploads = Mutex()
+private val downloads = Mutex()
 
-private fun Drive.transfer(name: String, task: suspend Transfer.() -> Unit) {
+private fun Drive.transfer(
+    name: String,
+    serial: Mutex,
+    abort: (suspend () -> Unit)? = null,
+    task: suspend Transfer.() -> Unit,
+) {
+    if (updates.installing) {
+        notice("업데이트가 끝나면 전송을 다시 시도하세요.")
+        return
+    }
     val t = Transfer(name)
     transfers.add(0, t)
     t.job =
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var completed = false
             try {
                 serial.withLock { t.task() }
+                completed = true
                 t.progress = 1f
                 t.label = "완료"
                 revision++
@@ -36,34 +51,59 @@ private fun Drive.transfer(name: String, task: suspend Transfer.() -> Unit) {
                 t.label = e.explain()
                 report(e)
             } finally {
+                if (!completed && abort != null)
+                    withContext(NonCancellable) { runCatching { abort() } }
                 t.done = true
             }
         }
 }
 
-fun Drive.upload(uri: Uri, path: String) {
-    if (uri.scheme != "content") return
+private data class Upload(val name: String, val size: Long, var id: String = "")
+
+private suspend fun Drive.register(uris: List<Uri>, path: String): List<Result<Upload>> {
     val resolver = activity.contentResolver
-    transfer("업로드") {
-        val (title, size) =
-            withContext(Dispatchers.IO) {
-                resolver
-                    .query(
-                        uri,
-                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-                        null,
-                        null,
-                        null,
-                    )
-                    ?.use {
-                        check(it.moveToFirst() && !it.isNull(1)) { "파일 크기를 확인할 수 없습니다." }
-                        it.getString(0) to it.getLong(1)
-                    } ?: error("파일을 열 수 없습니다.")
+    val fields = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+    val files = withContext(Dispatchers.IO) {
+        uris.map { uri ->
+            ensureActive()
+            runCatching {
+                resolver.query(uri, fields, null, null, null)?.use {
+                    check(it.moveToFirst() && !it.isNull(1) && it.getLong(1) >= 0) {
+                        "파일 크기를 확인할 수 없습니다."
+                    }
+                    Upload(it.getString(0), it.getLong(1))
+                } ?: error("파일을 열 수 없습니다.")
             }
-        name = title
-        val spec = json("Path" to path, "Name" to title, "Size" to size)
-        val id = JSONArray(api.call("queue", JSONArray().put(spec)).text()).getString(0)
-        try {
+        }
+    }
+    val valid = files.mapNotNull { it.getOrNull() }
+    if (valid.isNotEmpty()) {
+        val specs = valid.map { json("Path" to path, "Name" to it.name, "Size" to it.size) }
+        val ids = JSONArray(api.call("queue", JSONArray(specs)).text())
+        valid.forEachIndexed { index, file -> file.id = ids.getString(index) }
+    }
+    return files
+}
+
+// Register a selection as one batch so even a Mac-initiated update sees the
+// remaining files while Android is streaming the first one.
+fun Drive.upload(selection: List<Uri>, path: String) {
+    if (updates.installing) {
+        notice("업데이트가 끝나면 전송을 다시 시도하세요.")
+        return
+    }
+    val uris = selection.filter { it.scheme == "content" }
+    if (uris.isEmpty()) return
+    val resolver = activity.contentResolver
+    val batch =
+        scope.async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { registration.withLock { register(uris, path) } }
+        }
+    uris.forEachIndexed { index, uri ->
+        suspend fun ticket() = batch.await().getOrThrow()[index].getOrThrow()
+        transfer("업로드", uploads, abort = { api.call("cancel?id=${ticket().id}", "") }) {
+            val (title, size, id) = ticket()
+            name = title
             while (api.call("turn?id=$id").status == 202) delay(350)
             withContext(Dispatchers.IO) {
                 checkNotNull(resolver.openInputStream(uri)).use { input ->
@@ -83,9 +123,6 @@ fun Drive.upload(uri: Uri, path: String) {
                     } while (offset < size)
                 }
             }
-        } catch (e: Exception) {
-            withContext(NonCancellable) { runCatching { api.call("cancel?id=$id", "") } }
-            throw e
         }
     }
 }
@@ -96,7 +133,7 @@ fun Drive.download(items: Collection<FileItem>) {
     val path =
         if (single) endpoint("download", "path" to files.first().path)
         else endpoint("archive", *files.map { "item" to it.path }.toTypedArray())
-    transfer(if (single) files.first().name else "minicloud.zip") {
+    transfer(if (single) files.first().name else "minicloud.zip", downloads) {
         label = "다운로드 중"
         val resolver = activity.contentResolver
         withContext(Dispatchers.IO) {

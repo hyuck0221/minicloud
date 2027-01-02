@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -43,6 +44,8 @@ func authenticatedFiles(s Store, changes *updates, auth *devices) http.Handler {
 			out := &encryptedResponse{ResponseWriter: w, ctx: ctx, password: b64.EncodeToString(keys[32:])}
 			if r.Method == "POST" && r.URL.Path == "/api/device/qr" {
 				auth.qr(out, r)
+			} else if changes.installer != nil && (r.URL.Path == "/api/update" || strings.HasPrefix(r.URL.Path, "/api/update/")) {
+				changes.installer.serve(out, r)
 			} else {
 				routes.ServeHTTP(out, r)
 			}
@@ -54,6 +57,7 @@ func authenticatedFiles(s Store, changes *updates, auth *devices) http.Handler {
 }
 func webHandler(port int, next http.Handler) http.Handler {
 	address := loopback(port)
+	updateProbe := os.Getenv("MINICLOUD_UPDATE_PROBE")
 	localhost := "localhost:" + strconv.Itoa(port)
 	if port == 80 {
 		address = "127.0.0.1"
@@ -81,6 +85,9 @@ func webHandler(port int, next http.Handler) http.Handler {
 		if r.Method == "GET" {
 			switch r.URL.Path {
 			case "/api/health":
+				if updateProbe != "" && r.Header.Get("X-Minicloud-Probe") == updateProbe {
+					h.Set("X-Minicloud-Version", hostVersion)
+				}
 				io.WriteString(w, "minicloud-ok")
 				return
 			case "/", "/age.js", "/secure.js", "/app.js", "/search.js", "/style.css", "/favicon.svg", "/icons.svg", "/landscape.webp":
@@ -103,8 +110,17 @@ func webHandler(port int, next http.Handler) http.Handler {
 	})
 }
 func fileRoutes(s Store, changes *updates) http.Handler {
-	queue := new(uploadQueue)
+	queue := &changes.queue
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u := changes.installer; u != nil && r.Method == "POST" {
+			// Finish in-flight file mutations before the installer stops the server.
+			u.mutations.RLock()
+			defer u.mutations.RUnlock()
+			if u.stopping {
+				http.Error(w, "호스트 재시작 중입니다.", http.StatusServiceUnavailable)
+				return
+			}
+		}
 		h := w.Header()
 		q := r.URL.Query()
 		p := q.Get("path")

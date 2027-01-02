@@ -29,14 +29,40 @@ type ticket struct {
 	abort                        func()
 }
 type uploadQueue struct {
-	mu     sync.Mutex
-	jobs   []*ticket
-	expiry *time.Timer
+	mu      sync.Mutex
+	jobs    []*ticket
+	expiry  *time.Timer
+	drained chan struct{}
+}
+
+// Reserving the empty queue and pausing admission must be one operation.
+// Every way a ticket can leave the head (including expiry) calls arm.
+func (q *uploadQueue) drain() <-chan struct{} {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.drained = make(chan struct{})
+	if len(q.jobs) == 0 {
+		close(q.drained)
+	}
+	return q.drained
+}
+
+func (q *uploadQueue) resume() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.drained = nil
 }
 
 func (q *uploadQueue) arm() {
 	if q.expiry != nil {
 		q.expiry.Stop()
+	}
+	if len(q.jobs) == 0 && q.drained != nil {
+		select {
+		case <-q.drained:
+		default:
+			close(q.drained)
+		}
 	}
 	if len(q.jobs) == 0 || q.jobs[0].running {
 		return
@@ -76,6 +102,11 @@ func (q *uploadQueue) enqueue(w http.ResponseWriter, r *http.Request, s Store) {
 		jobs[i] = &ticket{owner: client(r), ID: ids[i], Batch: batch, Name: v.Name, Path: v.Path, Size: v.Size}
 	}
 	q.mu.Lock()
+	if q.drained != nil && len(q.jobs) == 0 {
+		q.mu.Unlock()
+		http.Error(w, "호스트 업데이트 중입니다. 재시작 후 다시 업로드하세요.", http.StatusServiceUnavailable)
+		return
+	}
 	if len(q.jobs)+len(jobs) > 10000 {
 		q.mu.Unlock()
 		http.Error(w, "업로드 대기열이 가득 찼습니다.", 429)

@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
     var connecting by mutableStateOf(false)
     var address by mutableStateOf("")
     private var attempt: Job? = null
+    var restartVersion: String? = null
     private val approvalMessage = "이전 연결이 종료되었습니다. 다시 연결을 요청하고 Mac에서 확인 번호를 승인하세요."
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,6 +106,13 @@ class MainActivity : ComponentActivity() {
 
     fun sessionEnded(source: Client) {
         if (client !== source) return
+        val target = restartVersion
+        if (target != null && prefs.contains("host:${source.origin}")) {
+            disconnect()
+            restartVersion = target
+            connect(true, false)
+            return
+        }
         requireManualConnection(source.origin)
         disconnect(approvalMessage)
     }
@@ -115,6 +123,7 @@ class MainActivity : ComponentActivity() {
 
     fun disconnect(message: String = "") {
         attempt?.cancel()
+        restartVersion = null
         connecting = false
         code = ""
         client?.close()
@@ -146,13 +155,24 @@ class MainActivity : ComponentActivity() {
                     val known = prefs.contains("host:$host")
                     val approval = if (known) prefs.getBoolean("qr:$host", false) else qr
                     val requestApproval = prefs.getBoolean("manual:$host", false)
-                    next.connect(
-                        this@MainActivity,
-                        known || remember || approval,
-                        approval,
-                        requestApproval,
-                    ) {
-                        code = it
+                    // A restarted host has no active sessions. Reconnect only with the
+                    // remembered identity and pinned key. Never retry a denied registration.
+                    var retries = if (restartVersion == null) 0 else 3
+                    while (true) {
+                        try {
+                            if (restartVersion != null) delay(5000)
+                            next.connect(
+                                this@MainActivity,
+                                known || remember || approval,
+                                approval,
+                                requestApproval,
+                            ) {
+                                code = it
+                            }
+                            break
+                        } catch (e: java.io.IOException) {
+                            if (e is RegistrationDenied || retries-- == 0) throw e
+                        }
                     }
                     prefs.edit().remove("manual:$host").apply()
                     client = next
@@ -166,6 +186,7 @@ class MainActivity : ComponentActivity() {
                 } finally {
                     if (client !== next) next.close()
                     if (isActive) {
+                        if (client !== next) restartVersion = null
                         connecting = false
                         code = ""
                     }
@@ -180,11 +201,14 @@ class MainActivity : ComponentActivity() {
         var persist by remember { mutableStateOf(true) }
         var reset by remember { mutableStateOf(false) }
         var help by remember { mutableStateOf(false) }
+        var settings by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        val updates = remember { Updates(this, scope) }
         val host = origin()
         val known = host != null && prefs.contains("host:$host")
         val focus = LocalFocusManager.current
         val submit = {
-            if (!connecting && address.isNotBlank()) {
+            if (!connecting && !updates.installing && address.isNotBlank()) {
                 focus.clearFocus()
                 connect(persist, qr)
             }
@@ -193,11 +217,16 @@ class MainActivity : ComponentActivity() {
 
         SetupLayout(
             onHelp = { help = true },
+            onSettings = if (connecting) null else ({ settings = true }),
             fields = {
                 if (connecting) {
                     val waiting = code.isNotEmpty()
                     Text(
-                        if (waiting) "Mac에서 승인해 주세요" else "WebRTC로 연결 중",
+                        when {
+                            waiting -> "Mac에서 승인해 주세요"
+                            restartVersion != null -> "업데이트 후 Mac에 다시 연결 중"
+                            else -> "WebRTC로 연결 중"
+                        },
                         fontSize = 27.sp,
                         lineHeight = 36.sp,
                         fontWeight = FontWeight.Bold,
@@ -325,7 +354,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     Button(
                         onClick = submit,
-                        enabled = address.isNotBlank(),
+                        enabled = address.isNotBlank() && !updates.installing,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                         shape = RoundedCornerShape(12.dp),
                     ) {
@@ -346,6 +375,7 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
+        if (settings) updates.SettingsDialog { settings = false }
         if (help)
             AlertDialog(
                 onDismissRequest = { help = false },
@@ -394,6 +424,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SetupLayout(
     onHelp: () -> Unit,
+    onSettings: (() -> Unit)?,
     fields: @Composable ColumnScope.() -> Unit,
     actions: @Composable ColumnScope.() -> Unit,
 ) {
@@ -425,6 +456,7 @@ private fun SetupLayout(
                     fontSize = 20.sp,
                     letterSpacing = (-.6).sp,
                 )
+                if (onSettings != null) Tool(Icons.Outlined.Settings, "설정", Muted, onSettings)
                 IconButton(onHelp, modifier = Modifier.offset(x = 10.dp)) {
                     Icon(Icons.AutoMirrored.Outlined.HelpOutline, "연결 도움말", tint = Muted)
                 }

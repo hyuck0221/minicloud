@@ -33,6 +33,7 @@ var deviceError = errors.New("기기 등록 정보 또는 호스트 신원 키�
 type device struct {
 	ID, Name, Code, Approver string
 	Remember, Online         bool
+	Registered, CanUpdate    bool
 }
 type registry struct {
 	Host string
@@ -153,11 +154,15 @@ func (d *devices) report() ([]device, []device, string) {
 	}
 	list := map[string]device{}
 	for id, v := range d.registry.Keys {
+		v.Registered = true
 		list[id] = v
 	}
 	for _, s := range d.active {
 		v := s.device
 		v.Online = true
+		if registered, ok := d.registry.Keys[v.ID]; ok {
+			v.Registered, v.CanUpdate = true, registered.CanUpdate
+		}
 		list[v.ID] = v
 	}
 	for _, v := range list {
@@ -172,6 +177,19 @@ func (d *devices) decide(cmd decision) {
 	d.notice = ""
 	defer d.notify()
 	switch cmd.Action {
+	case "allow-update", "deny-update":
+		original, ok := d.registry.Keys[cmd.ID]
+		if !ok {
+			d.notice = "등록 기기만 업데이트를 허용할 수 있습니다."
+			return
+		}
+		changed := original
+		changed.CanUpdate = cmd.Action == "allow-update"
+		d.registry.Keys[cmd.ID] = changed
+		if replaceJSON(d.dir, d.file, d.registry) != nil {
+			d.registry.Keys[cmd.ID] = original
+			d.notice = "업데이트 권한을 저장하지 못했습니다."
+		}
 	case "approve", "deny":
 		p := d.pending[cmd.ID]
 		if p == nil || !p.verified || p.approved {

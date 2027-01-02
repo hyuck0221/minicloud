@@ -220,6 +220,7 @@ private fun Drive.Sidebar(modifier: Modifier, rail: Boolean = false) {
                 }
         }
         destination("전송 내역", Icons.Outlined.SwapVert) { dialog = "전송" }
+        destination("설정", Icons.Outlined.Settings) { dialog = "설정" }
         Spacer(Modifier.weight(1f))
         HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), color = Rule)
         Box(Modifier.fillMaxWidth().clickable(onClickLabel = "서버 연결 관리") { dialog = "서버" }) {
@@ -274,7 +275,7 @@ fun Workspace(activity: MainActivity, api: Client) {
             rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
                 uris ->
                 if (uris.isNotEmpty() && activity.client === api) {
-                    uris.forEach { upload(it, destination) }
+                    upload(uris, destination)
                     dialog = "전송"
                 }
             }

@@ -1,0 +1,116 @@
+name: Release minicloud
+
+on:
+  push:
+    tags:
+      - 'host/v[0-9]+.[0-9]+.[0-9]+'
+      - 'android/v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  host:
+    if: ${{ !github.event.deleted && startsWith(github.ref_name, 'host/v') }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: host/go.mod
+          cache: false
+      - name: Derive update verification key
+        env:
+          HOST_UPDATE_SEED: ${{ secrets.HOST_UPDATE_SEED }}
+        run: |
+          public_key=$(go run scripts/sign-host.go public)
+          echo "MINICLOUD_UPDATE_PUBLIC_KEY=$public_key" >> "$GITHUB_ENV"
+      - name: Test and build the universal Mac app
+        env:
+          MINICLOUD_UNIVERSAL: '1'
+        run: |
+          go -C host test ./...
+          MINICLOUD_VERSION="${GITHUB_REF_NAME#host/v}" ./host/build.sh
+      - name: Sign with Developer ID when configured
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [[ -z "$MACOS_CERTIFICATE_BASE64" && -z "$MACOS_CERTIFICATE_PASSWORD" ]]; then
+            echo "Using the ad hoc signature from build.sh"
+            exit 0
+          fi
+          tmp=$(mktemp -d)
+          keychain="$tmp/signing.keychain-db"
+          trap 'security delete-keychain "$keychain" || true; rm -rf "$tmp"' EXIT
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          printf '%s' "${MACOS_CERTIFICATE_BASE64:?}" | base64 -D > "$tmp/cert.p12"
+          security import "$tmp/cert.p12" -k "$keychain" -P "${MACOS_CERTIFICATE_PASSWORD:?}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          app=host/build/minicloud.app
+          sign=(codesign --force --sign 'Developer ID Application:' --keychain "$keychain" --timestamp --options runtime)
+          # A bare executable otherwise gets a new identifier on every build.
+          "${sign[@]}" --identifier org.minicloud.host.server "$app/Contents/MacOS/minicloud-server"
+          "${sign[@]}" "$app"
+          codesign --verify --deep --strict "$app"
+      - name: Archive Mac app
+        run: ditto -c -k --keepParent --norsrc host/build/minicloud.app minicloud-host.zip
+      - name: Sign archive
+        env:
+          HOST_UPDATE_SEED: ${{ secrets.HOST_UPDATE_SEED }}
+        run: go run scripts/sign-host.go sign minicloud-host.zip
+      - name: Publish Mac release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "minicloud $GITHUB_REF_NAME" \
+            --notes "macOS · Apple Silicon / Intel" minicloud-host.zip minicloud-host.zip.sig
+
+  android:
+    if: ${{ !github.event.deleted && startsWith(github.ref_name, 'android/v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: android/protocol/go.mod
+          cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Test and build APK
+        working-directory: android
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          go -C protocol test ./...
+          ./gradlew --no-daemon -PminicloudVersion="${GITHUB_REF_NAME#android/v}" testDebugUnitTest assembleRelease
+      - name: Sign and verify APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          keystore=$(mktemp)
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "${ANDROID_KEYSTORE_BASE64:?}" | base64 --decode > "$keystore"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" sign --ks "$keystore" --ks-key-alias "${ANDROID_KEY_ALIAS:?}" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out minicloud-android.apk android/build/outputs/apk/release/minicloud-release-unsigned.apk
+          "$signer" verify minicloud-android.apk
+      - name: Publish Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "minicloud $GITHUB_REF_NAME" \
+            --notes "Android 11+" minicloud-android.apk

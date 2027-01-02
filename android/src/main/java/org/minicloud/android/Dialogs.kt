@@ -79,6 +79,10 @@ fun Drive.Dialogs() {
     val title = dialog
     if (title.isEmpty() || title == "scan") return
     val close = { if (!busy) dialog = "" }
+    if (title == "설정") {
+        updates.SettingsDialog(close)
+        return
+    }
     if (title == "작업" && selected.isEmpty()) {
         LaunchedEffect(Unit) { close() }
         return
@@ -159,6 +163,7 @@ fun Drive.Dialogs() {
                             color = Muted,
                         )
                         Box(Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) { Storage() }
+                        Choice("설정", Icons.Outlined.Settings) { dialog = "설정" }
                         RuleLine()
                         Text(
                             "연결을 종료하면 진행 중인 전송이 중단됩니다. Mac에는 기기 등록이 유지됩니다.",
@@ -237,6 +242,7 @@ fun Drive.MoreContent() {
         if (!busy) dialog = if (api.approval == null) "승인 권한" else "scan"
     }
     Choice("서버 연결 관리", Icons.Outlined.DesktopMac) { dialog = "서버" }
+    Choice("설정", Icons.Outlined.Settings) { dialog = "설정" }
     Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) { Storage() }
     if (pins.isNotEmpty()) {
         RuleLine()
